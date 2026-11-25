@@ -207,9 +207,9 @@ describe("OMP owner questions and gates", () => {
 });
 
 describe("OMP model configuration", () => {
-  test("builder defaults and independent review model are distinct", () => {
-    expect(routeFor("slice", {})).toEqual({ model: "openai-codex/gpt-6.2-sol", thinkingLevel: "high" });
-    expect(routeFor("review", {})).toEqual({ model: "anthropic/claude-opus-4-6", thinkingLevel: "high" });
+  test("without configuration every stage keeps the session model and thinking level", () => {
+    for (const stage of stages) expect(routeFor(stage, {})).toEqual({ model: undefined, thinkingLevel: undefined });
+    expect(policy(start("Build UI"), "/skill", "", {})).not.toContain("model preference");
   });
 
   test("explicit evaluation builder is preserved; explicit stage configuration wins", () => {

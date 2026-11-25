@@ -48,7 +48,8 @@ export interface State {
   qaRounds: QaRound[];
   realUser: Array<{ note: string; at: string }>;
 }
-export interface Route { model: string; thinkingLevel: string }
+/** Unset fields leave the session's own model and thinking level untouched. */
+export interface Route { model?: string; thinkingLevel?: string }
 export type Environment = Record<string, string | undefined>;
 
 export function routeFor(stage: Stage, env: Environment): Route {
@@ -61,12 +62,11 @@ export function routeFor(stage: Stage, env: Environment): Route {
   }
   const entry = overrides[stage];
   const model = (typeof entry === "string" ? entry : entry?.model)
-    ?? env.ULTRADESIGN_MODEL
-    ?? (stage === "review" ? "anthropic/claude-opus-4-6" : "openai-codex/gpt-6.2-sol");
+    ?? env.ULTRADESIGN_MODEL;
   const thinkingLevel = (typeof entry === "object" ? entry?.thinkingLevel : undefined)
-    ?? env.ULTRADESIGN_THINKING_LEVEL ?? "high";
-  if (typeof model !== "string" || !model.trim()) throw new Error(`Invalid ${stage} model.`);
-  if (!["off", "minimal", "low", "medium", "high", "xhigh"].includes(thinkingLevel)) {
+    ?? env.ULTRADESIGN_THINKING_LEVEL;
+  if (model !== undefined && (typeof model !== "string" || !model.trim())) throw new Error(`Invalid ${stage} model.`);
+  if (thinkingLevel !== undefined && !["off", "minimal", "low", "medium", "high", "xhigh"].includes(thinkingLevel)) {
     throw new Error(`Invalid ${stage} thinkingLevel: ${thinkingLevel}`);
   }
   return { model, thinkingLevel };
@@ -347,6 +347,13 @@ export function policy(state: State, skillRoot: string, portable: string, env: E
     : `Current prompt: ${join(skillRoot, "prompts", prompts[state.stage])}`;
   const referenceModel = routeFor("references", env).model;
   const judgeModel = routeFor("review", env).model;
+  const preferences = [
+    referenceModel && `Reference model preference: ${json(referenceModel)}.`,
+    judgeModel && `Independent review model preference: ${json(judgeModel)}.`,
+  ].filter(Boolean);
+  const routing = preferences.length
+    ? ` ${preferences.join(" ")} Select these through native task model/agent fields when allowed by the host; otherwise keep the host's approved routing and report the limitation.`
+    : "";
   const waiting = state.pending
     ? `The owner has ${state.pending.exchanges.at(-1)!.replies.length ? "replied; read the reply and resolve it" : "not replied yet; present it once and end the turn"}. Do nothing else until it is resolved.`
     : "Carry decisions and extractions into the stage artifact before advancing.";
@@ -364,7 +371,7 @@ Use ultradesign_checkpoint. action="status" reads state. action="scope" selects 
 The owner's typed reply is recorded by the extension, not by you. After it arrives, call action="resolve" with resolution={outcome,extraction,quote?,followUp?}: a question resolves as "answered" or "follow_up" (next ladder question); a gate resolves as "approved" only with quote, a verbatim phrase from the owner's reply that tells you to go ahead, as "revise" with the extraction written as element -> user effect -> expected state, or as "follow_up". Silence, a resume command or your own recommendation is never approval. ${waiting}
 Checkpoint the current stage with action="complete", its stage, and concrete evidence. Plan ends with the written system proposal and makes no app changes; review runs only the read-only baseline and reports findings.
 In review use action="qa_round" with qaRound={round,method,reviewer,report,openFindings} for baseline 0 and at most three fix/replays. Record "remorsearch" only when used; "fallback" means explicitly limited local QA. reviewer is "independent" only when an agent that did not build the page drove the review.
-Delegate independent tracks (reference capture, asset generation, independent review) in one native task call when available, giving each its inputs, scope, output artifacts and evidence requirements. Keep coupled implementation inline. Use the advertised task schema, specialist roles, permissions, and completion protocol. Reference model preference: ${json(referenceModel)}; independent review model preference: ${json(judgeModel)}. Select these through native task model/agent fields when allowed by the host; otherwise keep the host's approved routing and report the limitation.
+Delegate independent tracks (reference capture, asset generation, independent review) in one native task call when available, giving each its inputs, scope, output artifacts and evidence requirements. Keep coupled implementation inline. Use the advertised task schema, specialist roles, permissions, and completion protocol.${routing}
 Resume from the current stage on follow-up; keep completed evidence and existing decisions. A completed workflow does not authorize new implementation without user scope.
 </omp-ultradesign-policy>`;
 }

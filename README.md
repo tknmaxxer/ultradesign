@@ -99,7 +99,7 @@ See the [system and approved screen examples](#진행-순서) above.
 
 At a gate the agent shows the artifact, one line on why it fits your brief, what to look at, and one open question. Reply in your own words; the extension records your reply. Use `/ud approve <gate> [words]`, `/ud revise <gate> <feedback>`, `/ud real-user <note>`, `/ud resume`, `/ud status` and `/ud off`. Gates: `frame`, `structure`, `references`, `directions`, `assets`, `system`, `motion`, `map`, `slice`, `buildout`, `final`. Start a new workflow when upgrading earlier sessions; legacy progress does not count as v0.0.60 approval. Decisions and failures behind v0.0.60: [docs/lessons.md](docs/lessons.md).
 
-OMP keeps stage-routing settings: `ULTRADESIGN_MODEL` and `ULTRADESIGN_THINKING_LEVEL` set common defaults. `ULTRADESIGN_MODELS='{"review":{"model":"provider/judge","thinkingLevel":"high"}}'` overrides by stage (`frame`, `structure`, `references`, `directions`, `assets`, `system`, `motion`, `map`, `slice`, `buildout`, `review`, `final`, `sharing`). Default build routing is Sol 6.2 high; review uses Opus 4.6 high. Use models available to your harness.
+OMP keeps stage-routing settings: `ULTRADESIGN_MODEL` and `ULTRADESIGN_THINKING_LEVEL` set common defaults. `ULTRADESIGN_MODELS='{"review":{"model":"provider/judge","thinkingLevel":"high"}}'` overrides by stage (`frame`, `structure`, `references`, `directions`, `assets`, `system`, `motion`, `map`, `slice`, `buildout`, `review`, `final`, `sharing`). Without these settings Ultradesign keeps the session's model and thinking level for every stage.
 
 ## Tools
 

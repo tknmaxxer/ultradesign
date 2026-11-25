@@ -55,12 +55,14 @@ export default function ultradesign(pi: Api): void {
   const route = async (next: State, ctx: Context) => {
     if (!next.active || next.stage === "done") return;
     const config = routeFor(next.stage, process.env);
-    const model = ctx.models.resolve(config.model);
-    if (!model) throw new Error(`Ultradesign ${next.stage}: model ${config.model} is not available. Configure ULTRADESIGN_MODEL or ULTRADESIGN_MODELS.`);
-    if (ctx.model?.provider !== model.provider || ctx.model?.id !== model.id) {
-      if (!await pi.setModel(model)) throw new Error(`Ultradesign could not select ${config.model}.`);
+    if (config.model) {
+      const model = ctx.models.resolve(config.model);
+      if (!model) throw new Error(`Ultradesign ${next.stage}: model ${config.model} is not available. Fix ULTRADESIGN_MODEL or ULTRADESIGN_MODELS.`);
+      if (ctx.model?.provider !== model.provider || ctx.model?.id !== model.id) {
+        if (!await pi.setModel(model)) throw new Error(`Ultradesign could not select ${config.model}.`);
+      }
     }
-    pi.setThinkingLevel(config.thinkingLevel);
+    if (config.thinkingLevel) pi.setThinkingLevel(config.thinkingLevel);
   };
   for (const event of ["session_start", "session_switch", "session_branch", "session_tree", "session_compact"]) {
     pi.on(event, (_event, ctx) => {
