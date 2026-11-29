@@ -1,0 +1,172 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["playwright==1.65.1"]
+# ///
+"""Capture pages in the same frame and build a numbered, unlabelled pick board.
+
+Each item is captured at its first viewport (or the whole page with --full-page) per width (default 1440 and 390),
+after load, fonts and finite animations settle (bounded by --timeout). The
+board shows only the item IDs; key.json maps IDs to URLs and notes for the
+agent. Use it for the taste reference board and for contrast pairs of our own
+renders (`--item 1a http://127.0.0.1:4321/pair-1a.html`).
+
+Exit: 0 all captured, 1 some captures failed (board still written), 2 usage error.
+"""
+import argparse
+import html
+import json
+import os
+import random
+import sys
+from pathlib import Path
+from urllib.parse import urlsplit
+
+SETTLE = """async (limit) => {
+  await document.fonts.ready;
+  const end = performance.now() + limit;
+  const busy = () => document.getAnimations().filter(a => a.playState === "running"
+    && a.effect && a.effect.getComputedTiming().iterations !== Infinity).length;
+  while (busy() && performance.now() < end) await new Promise(r => requestAnimationFrame(r));
+  return busy();
+}"""
+
+
+LOAD_ALL = """async (limit) => {
+  const end = performance.now() + limit;
+  for (let y = 0; y < document.documentElement.scrollHeight; y += innerHeight / 2) {
+    scrollTo(0, y); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+  }
+  scrollTo(0, 0);
+  const pending = () => [...document.images].filter(i => !i.complete);
+  while (pending().length && performance.now() < end) await new Promise(r => setTimeout(r, 50));
+  return pending().length;
+}"""
+
+
+def parse_args(argv):
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--item", nargs="+", action="append", metavar=("ID", "URL"), default=[],
+                   help="ID URL [note...]; repeat per option. IDs show on the board")
+    p.add_argument("--items", type=Path, help='JSON list of {"id", "url", "note"?}')
+    p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--title", default="Board")
+    p.add_argument("--question", default="", help="the question shown above the board")
+    p.add_argument("--widths", default="1440,390")
+    p.add_argument("--shuffle", type=int, metavar="SEED", help="shuffle order with this seed (reference boards)")
+    p.add_argument("--number", action="store_true", help="replace IDs with 1..N in board order (key.json keeps the mapping)")
+    p.add_argument("--full-page", action="store_true", help="capture the whole page instead of the first viewport (direction boards)")
+    p.add_argument("--timeout", type=float, default=20000, help="per-page load bound in ms")
+    p.add_argument("--settle", type=float, default=4000, help="max ms to wait for finite animations")
+    p.add_argument("--chromium-path", default=os.environ.get("ZD_CHROMIUM_PATH"))
+    args = p.parse_args(argv)
+    items = []
+    for entry in args.item:
+        if len(entry) < 2:
+            p.error("--item needs ID and URL")
+        items.append({"id": entry[0], "url": entry[1], "note": " ".join(entry[2:])})
+    if args.items:
+        items += json.loads(args.items.read_text())
+    if len(items) < 2:
+        p.error("a board needs at least two items")
+    for item in items:
+        if urlsplit(item["url"]).scheme not in {"http", "https", "file"}:
+            p.error(f"{item['id']}: URL must be http, https or file")
+    ids = [item["id"] for item in items]
+    if len(set(ids)) != len(ids):
+        p.error("item IDs must be unique")
+    try:
+        args.widths = [int(w) for w in args.widths.split(",") if int(w) > 0]
+    except ValueError:
+        p.error("--widths is a comma-separated list of positive integers")
+    return args, items
+
+
+def capture(browser, item, width, out, args):
+    ctx = browser.new_context(viewport={"width": width, "height": 844 if width < 600 else 900},
+                              device_scale_factor=1, is_mobile=width < 600, has_touch=width < 600)
+    page = ctx.new_page()
+    errors = []
+    try:
+        page.goto(item["url"], wait_until="load", timeout=args.timeout)
+        try:
+            page.wait_for_load_state("networkidle", timeout=min(args.timeout, 8000))
+        except Exception:
+            errors.append("network did not go idle; captured after load")
+        if args.full_page:
+            unloaded = page.evaluate(LOAD_ALL, args.settle)
+            if unloaded:
+                errors.append(f"{unloaded} image(s) still loading at capture")
+        left = page.evaluate(SETTLE, args.settle)
+        if left:
+            errors.append(f"{left} finite animation(s) still running at capture")
+        path = out / f"{item['key']}-{width}.png"
+        page.screenshot(path=str(path), full_page=args.full_page)
+        return path.name, errors
+    except Exception as exc:
+        return None, errors + [f"{type(exc).__name__}: {str(exc).splitlines()[0]}"]
+    finally:
+        ctx.close()
+
+
+def board(items, args):
+    cells = []
+    for item in items:
+        shots = "".join(
+            f'<img src="shots/{html.escape(name)}" alt="" class="w{width}" loading="lazy">' if name
+            else f'<div class="missing w{width}">capture failed</div>'
+            for width, name in item["shots"])
+        cells.append(f'<figure id="o-{html.escape(item["label"])}"><figcaption>{html.escape(item["label"])}</figcaption>'
+                     f'<div class="shots">{shots}</div></figure>')
+    question = f"<p class=q>{html.escape(args.question)}</p>" if args.question else ""
+    return f"""<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>{html.escape(args.title)}</title>
+<style>
+body{{margin:0;padding:32px;background:#f2f2f0;color:#111;font:15px/1.5 system-ui,sans-serif}}
+h1{{font-size:20px;margin:0 0 4px}} .q{{margin:0 0 28px;font-size:17px}}
+main{{display:grid;grid-template-columns:repeat(auto-fill,minmax(560px,1fr));gap:40px 32px}}
+figure{{margin:0}} figcaption{{font:700 28px/1 system-ui;margin:0 0 10px}}
+.shots{{display:flex;gap:12px;align-items:flex-start}}
+.shots img,.missing{{display:block;border:1px solid #0002;background:#fff}}
+.w1440{{width:calc(100% - 120px);min-width:0}} .shots img:not(.w1440),.missing:not(.w1440){{width:108px}}
+.missing{{aspect-ratio:16/10;display:grid;place-items:center;color:#a00}}
+@media (max-width:700px){{body{{padding:16px}} main{{grid-template-columns:1fr}}}}
+</style>
+<h1>{html.escape(args.title)}</h1>{question}<main>{''.join(cells)}</main></html>"""
+
+
+def main(argv):
+    args, items = parse_args(argv)
+    from playwright.sync_api import sync_playwright
+    if args.shuffle is not None:
+        random.Random(args.shuffle).shuffle(items)
+    for index, item in enumerate(items, 1):
+        item["label"] = str(index) if args.number else item["id"]
+        item["key"] = "".join(c if c.isalnum() else "-" for c in item["label"])
+    shots_dir = args.out / "shots"
+    shots_dir.mkdir(parents=True, exist_ok=True)
+    failed = 0
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=args.chromium_path)
+        try:
+            for item in items:
+                item["shots"], item["errors"] = [], []
+                for width in args.widths:
+                    name, errors = capture(browser, item, width, shots_dir, args)
+                    item["shots"].append((width, name))
+                    item["errors"] += [f"{width}: {e}" for e in errors]
+                    failed += name is None
+                print(f"{item['label']}\t{item['url']}\t{'; '.join(item['errors']) or 'ok'}", file=sys.stderr)
+        finally:
+            browser.close()
+    (args.out / "index.html").write_text(board(items, args))
+    key = [{"label": i["label"], "id": i["id"], "url": i["url"], "note": i.get("note", ""),
+            "shots": {str(w): n for w, n in i["shots"]}, "errors": i["errors"]} for i in items]
+    (args.out / "key.json").write_text(json.dumps({"title": args.title, "question": args.question, "items": key},
+                                                  ensure_ascii=False, indent=2))
+    print(args.out / "index.html")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

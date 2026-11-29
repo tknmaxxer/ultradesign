@@ -7,18 +7,18 @@ import { promisify } from "node:util";
 import { Type } from "@sinclair/typebox";
 import { recordContract, staticServer, rendererEnv } from "./run.mjs";
 
-const scripts = fileURLToPath(new URL("../skills/ultradesign/scripts/", import.meta.url));
+const scripts = fileURLToPath(new URL("../skills/zerodesign/scripts/", import.meta.url));
 const exec = promisify(execFile);
 const text = (value: string) => ({ content: [{ type: "text", text: value }] });
 
 export default function evaluationBrowser(pi: any) {
-  const evidence = process.env.UD_EVAL_EVIDENCE;
+  const evidence = process.env.ZD_EVAL_EVIDENCE;
   if (!evidence) throw new Error("Missing private evaluation evidence directory.");
   const cwd = process.cwd();
   let seed: string | null = null;
   try { seed = readFileSync(join(cwd, "index.html"), "utf8"); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
-  const uv = process.env.UD_EVAL_UV ?? "uv";
+  const uv = process.env.ZD_EVAL_UV ?? "uv";
   const env = rendererEnv(process.env, process.env);
   let reference = 0;
   let render = 0;
@@ -29,7 +29,7 @@ export default function evaluationBrowser(pi: any) {
     text(`Captured files (open the PNGs with read):\n${(await readdir(out)).sort().map(file => join(out, file)).join("\n")}`);
 
   pi.registerTool({
-    name: "ud_eval_capture_reference",
+    name: "zd_eval_capture_reference",
     label: "Capture private reference",
     description: "Capture an agent-selected public HTTPS reference (full pages and named CSS regions at 390/768/1440px). Returns absolute paths for image inspection and to revise the private pattern note. Does not log in or reuse assets.",
     loadMode: "essential",
@@ -61,7 +61,7 @@ export default function evaluationBrowser(pi: any) {
     },
   });
   pi.registerTool({
-    name: "ud_eval_record_contract",
+    name: "zd_eval_record_contract",
     label: "Record design contract before UI",
     description: "Snapshot the written design-contract.md before any recreation or route code is written. Use the design-contract template section headings. A settings seed may remain unchanged.",
     loadMode: "essential",
@@ -77,7 +77,7 @@ export default function evaluationBrowser(pi: any) {
     },
   });
   pi.registerTool({
-    name: "ud_eval_render",
+    name: "zd_eval_render",
     label: "Render local study or route",
     description: "After recording the design contract, render study.html (private project-data recreation) or index.html (adapted route). Saves viewport PNGs and checks in private evidence; open them with read and compare at matched widths.",
     loadMode: "essential",
@@ -86,7 +86,7 @@ export default function evaluationBrowser(pi: any) {
       reducedMotion: Type.Optional(Type.Boolean()),
     }, { additionalProperties: false }),
     async execute(_id: string, params: { view: "study" | "route"; reducedMotion?: boolean }, signal?: AbortSignal) {
-      if (!contractRecorded) throw new Error("Call ud_eval_record_contract before writing and rendering the study or route.");
+      if (!contractRecorded) throw new Error("Call zd_eval_record_contract before writing and rendering the study or route.");
       if (render >= 10) throw new Error("Ten local renders used; work from the captured evidence.");
       const file = params.view === "study" ? "study.html" : "index.html";
       const path = join(cwd, file);

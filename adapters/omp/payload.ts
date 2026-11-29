@@ -1,5 +1,5 @@
 type ObjectValue = Record<string, unknown>;
-const region = /<omp-ultradesign-policy>[\s\S]*?<\/omp-ultradesign-policy>/g;
+const region = /<omp-zerodesign-policy>[\s\S]*?<\/omp-zerodesign-policy>/g;
 const object = (value: unknown): value is ObjectValue => value !== null && typeof value === "object" && !Array.isArray(value);
 
 /** Only replace our complete block in provider-owned system fields, never tools or user data. */

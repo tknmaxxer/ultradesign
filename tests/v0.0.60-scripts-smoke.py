@@ -18,19 +18,19 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOLS = ROOT / "skills/ultradesign/scripts"
+TOOLS = ROOT / "skills/zerodesign/scripts"
 SECTION = {"id": "hero", "order": 1, "title": "Hero", "visualRole": "scene",
            "asset": "hero-canvas", "motion": "Reveal", "states": ["normal", "fallback"],
            "responsive": "Fill available width", "principles": ["One focal point"]}
 SCENE = """<!doctype html><meta charset="utf-8"><style>
 body{margin:0}section{height:400px;position:relative}canvas{width:100%;height:100%}
 #fallback{display:none;width:100%;height:100%;background:navy;color:white}
-</style><section data-ud-section="hero"><canvas></canvas><div id="fallback">Scene fallback</div></section>
+</style><section data-zd-section="hero"><canvas></canvas><div id="fallback">Scene fallback</div></section>
 <script>
 const canvas=document.querySelector('canvas'), gl=canvas.getContext('webgl2') || canvas.getContext('webgl');
 if(gl){gl.clearColor(.2,.4,.6,1);gl.clear(gl.COLOR_BUFFER_BIT);}
 else {canvas.style.display='none';document.querySelector('#fallback').style.display='block';}
-window.udAnimatic={duration:.3,play(){return new Promise(resolve=>{
+window.zdAnimatic={duration:.3,play(){return new Promise(resolve=>{
     let start;
     function tick(t){start ??= t;if(t-start>=300)resolve();else requestAnimationFrame(tick);}
     requestAnimationFrame(tick);
@@ -40,7 +40,7 @@ window.udAnimatic={duration:.3,play(){return new Promise(resolve=>{
 
 class Scripts(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory(prefix="ud-v0.0.60-")
+        self.temp = tempfile.TemporaryDirectory(prefix="zd-v0.0.60-")
         self.root = Path(self.temp.name)
 
     def tearDown(self):
@@ -65,7 +65,7 @@ class Scripts(unittest.TestCase):
     def test_text_coverage_roles_and_overlap(self):
         page = self.write("coverage.html", """<style>body{margin:0}section{height:400px;position:relative}
             .visual{position:absolute;width:50%;height:100%;background-image:linear-gradient(red,blue)}
-            </style><section data-ud-section="hero"><div class="visual" data-ud-visual>
+            </style><section data-zd-section="hero"><div class="visual" data-zd-visual>
             <svg width="100%" height="100%"></svg></div><h1>Headline</h1></section>""")
         table = {"page": "expressive", "sections": [copy.deepcopy(SECTION)]}
         mapping = self.write("map.json", table)
@@ -75,7 +75,7 @@ class Scripts(unittest.TestCase):
         self.assertEqual([v["width"] for v in result["viewports"]], [390, 1440])
         for viewport in result["viewports"]:
             self.assertAlmostEqual(viewport["sections"][0]["visualShare"], .5)
-        plain = self.write("plain.html", '<section data-ud-section="hero" style="height:400px">Text only</section>')
+        plain = self.write("plain.html", '<section data-zd-section="hero" style="height:400px">Text only</section>')
         self.cli("text-only-lint", "--url", plain.as_uri(), "--map", mapping, "--out", out, expected=1)
         self.assertEqual(json.loads((out / "text-only.json").read_text())["viewports"][0]["sections"][0]["visualShare"], 0)
         table["sections"][0]["visualRole"] = "typographic"

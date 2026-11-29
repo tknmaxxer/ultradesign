@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url";
 import { generatorSystem, tasks } from "./tasks.mjs";
 
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const skill = join(repo, "skills/ultradesign");
+const skill = join(repo, "skills/zerodesign");
 const usage = `Usage: node evals/v0.0.50/run.mjs --renderer DIR --url http://127.0.0.1:PORT --out NEW_DIR
   --phase map|generate  map drafts hierarchy tables for review; generate needs --approved DIR (default: map)
   --approved DIR        reviewed hierarchy tables named <task>.json

@@ -6,11 +6,11 @@ import path from 'node:path';
 import { adapterFiles, generate, hosts, install, installDirectory, main } from '../scripts/adapters.mjs';
 
 const surfaces = JSON.parse(await readFile(new URL('./fixtures/adapters-surfaces.json', import.meta.url), 'utf8'));
-const canonical = await readFile(new URL('../skills/ultradesign/SKILL.md', import.meta.url), 'utf8');
+const canonical = await readFile(new URL('../skills/zerodesign/SKILL.md', import.meta.url), 'utf8');
 const { version } = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 const normalized = (files) => [...files].map(([name, bytes]) => [name, bytes.toString()]);
 async function sandbox(t) {
-  const directory = await mkdtemp(path.join(tmpdir(), 'ultradesign-adapters-'));
+  const directory = await mkdtemp(path.join(tmpdir(), 'zerodesign-adapters-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   return directory;
 }
@@ -20,20 +20,19 @@ for (const host of hosts) {
     const files = await adapterFiles(host);
     assert.deepEqual(normalized(files), normalized(await adapterFiles(host)));
     const internal = ['gemini', 'opencode'].includes(host);
-    const name = internal ? 'ultradesign-workflow' : 'ultradesign';
+    const name = internal ? 'zerodesign-workflow' : 'zerodesign';
     assert.equal(files.get(`skills/${name}/SKILL.md`).toString(), internal
-      ? canonical.replace(/^name: ultradesign\r?$/m, 'name: ultradesign-workflow') : canonical);
+      ? canonical.replace(/^name: zerodesign\r?$/m, 'name: zerodesign-workflow') : canonical);
     for (const relative of [
-      'prompts/01-frame.md', 'prompts/02-structure.md', 'prompts/03-references.md', 'prompts/04-directions.md',
-      'prompts/05-assets.md', 'prompts/06-system.md', 'prompts/07-motion.md', 'prompts/08-map.md',
-      'prompts/09-slice.md', 'prompts/10-buildout.md', 'prompts/11-review.md', 'prompts/12-final.md', 'prompts/13-sharing.md',
-      'references/questions.md', 'references/roles.md',
+      'prompts/01-brief.md', 'prompts/02-taste.md', 'prompts/03-direction.md',
+      'prompts/04-system.md', 'prompts/05-page.md', 'prompts/06-polish.md',
+      'references/asking.md', 'references/craft.md', 'references/roles.md',
       'scripts/reference-board', 'scripts/palette-board', 'scripts/design-tokens', 'scripts/design-lint',
       'scripts/a2ui-validate', 'scripts/hierarchy-check', 'scripts/screen-map',
       'scripts/stylescape-board', 'scripts/animatic', 'scripts/text-only-lint', 'scripts/originality-check',
       'scripts/scene-qa', 'scripts/visual_tools.py',
       'assets/a2ui/v1_0/agent_to_renderer.json', 'assets/templates/guard/check.mjs',
-      'assets/templates/brief.md', 'assets/templates/structure.md', 'assets/templates/decisions.md',
+      'assets/templates/brief.md', 'assets/templates/taste.md', 'assets/templates/decisions.md',
       'assets/templates/deconstruction-card.md', 'assets/templates/assets.json', 'assets/templates/storybook/README.md',
     ]) assert.ok(files.has(`skills/${name}/${relative}`), `${host} bundle missing ${relative}`);
     const adapters = [...files.keys()].filter((file) => !file.startsWith(`skills/${name}/`) && !file.startsWith('adapters/omp/'));
@@ -42,10 +41,10 @@ for (const host of hosts) {
       if (!filename.startsWith('commands/')) continue;
       const text = content.toString();
       if (host === 'gemini') {
-        assert.match(text, /^description = "Run the Ultradesign workflow"\nprompt = """\n/);
+        assert.match(text, /^description = "Run the Zerodesign workflow"\nprompt = """\n/);
         assert.match(text, /\n"""\n$/);
       } else {
-        assert.match(text, /^---\ndescription: Run the Ultradesign workflow\n---\n/);
+        assert.match(text, /^---\ndescription: Run the Zerodesign workflow\n---\n/);
         assert.ok(text.includes(`../skills/${name}/SKILL.md`));
       }
       const token = host === 'gemini' ? '{{args}}' : '$ARGUMENTS';
@@ -55,16 +54,16 @@ for (const host of hosts) {
       assert.ok(text.replace(token, task).includes(task));
       assert.ok(!text.includes('!{'));
     }
-    if (files.has('skills/ud/SKILL.md')) {
-      const alias = files.get('skills/ud/SKILL.md');
-      assert.match(alias, /^---\nname: ud\ndescription: .+\n---\n/);
-      assert.match(alias, /\.\.\/ultradesign\/SKILL\.md/);
+    if (files.has('skills/zd/SKILL.md')) {
+      const alias = files.get('skills/zd/SKILL.md');
+      assert.match(alias, /^---\nname: zd\ndescription: .+\n---\n/);
+      assert.match(alias, /\.\.\/zerodesign\/SKILL\.md/);
       assert.doesNotMatch(alias, /\$ARGUMENTS|\{\{args\}\}/);
     }
-    if (internal) assert.ok(!files.has('skills/ultradesign/SKILL.md'));
+    if (internal) assert.ok(!files.has('skills/zerodesign/SKILL.md'));
     if (internal) {
       const extension = host === 'gemini' ? 'toml' : 'md';
-      assert.equal(files.get(`commands/ud.${extension}`), files.get(`commands/ultradesign.${extension}`));
+      assert.equal(files.get(`commands/zd.${extension}`), files.get(`commands/zerodesign.${extension}`));
     }
     if (host === 'omp') {
       assert.ok(files.has('adapters/omp/index.ts'));
@@ -104,12 +103,12 @@ test('Codex and Antigravity share identical project files', async (t) => {
 test('conflicts are rejected before any files are written', async (t) => {
   const cwd = await sandbox(t);
   const root = path.join(cwd, '.claude');
-  await mkdir(path.join(root, 'skills/ultradesign'), { recursive: true });
-  const target = path.join(root, 'skills/ultradesign/SKILL.md');
+  await mkdir(path.join(root, 'skills/zerodesign'), { recursive: true });
+  const target = path.join(root, 'skills/zerodesign/SKILL.md');
   await writeFile(target, 'existing user skill');
   await assert.rejects(install('claude', { scope: 'project', cwd }), /Refusing to overwrite/);
   assert.equal(await readFile(target, 'utf8'), 'existing user skill');
-  await assert.rejects(readFile(path.join(root, 'commands/ud.md')), { code: 'ENOENT' });
+  await assert.rejects(readFile(path.join(root, 'commands/zd.md')), { code: 'ENOENT' });
 });
 
 test('symlinked destination directories are not followed', async (t) => {

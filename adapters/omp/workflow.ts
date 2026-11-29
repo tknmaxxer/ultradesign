@@ -1,48 +1,46 @@
 import { join } from "node:path";
 
-export const stateType = "ultradesign:state";
-export const stages = ["frame", "structure", "references", "directions", "assets", "system", "motion", "map", "slice", "buildout", "review", "final", "sharing"] as const;
+export const stateType = "zerodesign:state";
+export const stages = ["brief", "taste", "direction", "system", "page", "polish"] as const;
 export type Stage = typeof stages[number];
 export type Mode = "implement" | "plan" | "review";
 export type Depth = "full" | "short";
-/** Stages a short run adds only when the brief needs them. */
-export const optionalStages = ["references", "assets", "motion", "map", "buildout"] as const satisfies readonly Stage[];
-const shortCore: readonly Stage[] = ["frame", "structure", "directions", "system", "slice", "review", "final"];
-const planSequence: readonly Stage[] = ["frame", "structure", "references", "directions", "system"];
-export const gateIds = ["frame", "structure", "references", "directions", "assets", "system", "motion", "map", "slice", "buildout", "final"] as const;
+const shortCore: readonly Stage[] = ["brief", "page", "polish"];
+const planSequence: readonly Stage[] = ["brief", "taste", "direction", "system"];
+export const gateIds = stages;
 export type GateId = typeof gateIds[number];
 const prompts: Record<Stage, string> = {
-  frame: "01-frame.md", structure: "02-structure.md", references: "03-references.md", directions: "04-directions.md",
-  assets: "05-assets.md", system: "06-system.md", motion: "07-motion.md", map: "08-map.md", slice: "09-slice.md",
-  buildout: "10-buildout.md", review: "11-review.md", final: "12-final.md", sharing: "13-sharing.md",
+  brief: "01-brief.md", taste: "02-taste.md", direction: "03-direction.md",
+  system: "04-system.md", page: "05-page.md", polish: "06-polish.md",
 };
 /** The original question plus at most three ladder or follow-up questions per pending item. */
 export const maxExchanges = 4;
 
 export interface Gate { id: GateId; artifact: string[]; reason: string; lookAt: string[]; question: string }
+export interface Board { artifact: string[]; options: Array<{ id: string; label: string }>; recommended: string; question: string }
+export interface BoardPick { stage: Stage; board: Board; exchanges: Exchange[]; picks: string[]; quote: string; extraction: string; by: "owner-reply" | "owner-command" }
 export interface Reply { text: string; at: string; source: string }
 export interface Exchange { question: string; replies: Reply[]; extraction?: string }
-export interface Pending { kind: "gate" | "question"; stage: Stage; gate?: Gate; exchanges: Exchange[] }
+export interface Pending { kind: "gate" | "question" | "board"; stage: Stage; gate?: Gate; board?: Board; exchanges: Exchange[] }
 export interface Answer { stage: Stage; exchanges: Exchange[] }
 export interface Decision { id: GateId; gate: Gate; exchanges: Exchange[]; quote: string; by: "owner-reply" | "owner-command" }
 export interface Feedback { id: GateId; gate: Gate; exchanges: Exchange[]; extraction: string; by: "owner-reply" | "owner-command" }
-export interface Resolution { outcome: "answered" | "approved" | "revise" | "follow_up"; extraction: string; quote?: string; followUp?: string }
-export interface Scope { mode?: Mode; depth?: Depth; include?: Stage[] }
+export interface Resolution { outcome: "answered" | "picked" | "approved" | "revise" | "follow_up"; extraction: string; quote?: string; followUp?: string; picks?: string[] }
+export interface Scope { mode?: Mode; depth?: Depth }
 export interface QaRound { round: number; method: "remorsearch" | "fallback"; reviewer: "independent" | "self"; report: string; openFindings: string[] }
 export interface State {
-  version: 3;
+  version: 4;
   active: boolean;
   mode: Mode;
   modeLocked: boolean;
   depth?: Depth;
   depthLocked: boolean;
-  include: Stage[];
   brief: string;
-  shared: boolean;
   stage: Stage | "done";
   checkpoints: Array<{ stage: Stage; evidence: string[] }>;
   pending?: Pending;
   answers: Answer[];
+  picks: BoardPick[];
   decisions: Decision[];
   feedback: Feedback[];
   qaRounds: QaRound[];
@@ -53,18 +51,18 @@ export interface Route { model?: string; thinkingLevel?: string }
 export type Environment = Record<string, string | undefined>;
 
 export function routeFor(stage: Stage, env: Environment): Route {
-  const overrides = JSON.parse(env.ULTRADESIGN_MODELS || "{}");
+  const overrides = JSON.parse(env.ZERODESIGN_MODELS || "{}");
   if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) {
-    throw new Error("ULTRADESIGN_MODELS must be a JSON object keyed by workflow stage.");
+    throw new Error("ZERODESIGN_MODELS must be a JSON object keyed by workflow stage.");
   }
   for (const key of Object.keys(overrides)) {
-    if (!stages.includes(key as Stage)) throw new Error(`Unknown Ultradesign stage: ${key}`);
+    if (!stages.includes(key as Stage)) throw new Error(`Unknown Zerodesign stage: ${key}`);
   }
   const entry = overrides[stage];
   const model = (typeof entry === "string" ? entry : entry?.model)
-    ?? env.ULTRADESIGN_MODEL;
+    ?? env.ZERODESIGN_MODEL;
   const thinkingLevel = (typeof entry === "object" ? entry?.thinkingLevel : undefined)
-    ?? env.ULTRADESIGN_THINKING_LEVEL;
+    ?? env.ZERODESIGN_THINKING_LEVEL;
   if (model !== undefined && (typeof model !== "string" || !model.trim())) throw new Error(`Invalid ${stage} model.`);
   if (thinkingLevel !== undefined && !["off", "minimal", "low", "medium", "high", "xhigh"].includes(thinkingLevel)) {
     throw new Error(`Invalid ${stage} thinkingLevel: ${thinkingLevel}`);
@@ -72,14 +70,13 @@ export function routeFor(stage: Stage, env: Environment): Route {
   return { model, thinkingLevel };
 }
 
-export function sequence(state: Pick<State, "mode" | "shared" | "depth" | "include">): Stage[] {
+export function sequence(state: Pick<State, "mode" | "depth">): Stage[] {
   if (state.mode === "plan") return [...planSequence];
-  if (state.mode === "review") return ["review"];
-  return stages.filter(stage => stage === "sharing" ? state.shared
-    : state.depth !== "short" || shortCore.includes(stage) || state.include.includes(stage));
+  if (state.mode === "review") return ["polish"];
+  return [...(state.depth === "short" ? shortCore : stages)];
 }
 
-const usage = "Usage: /ud [plan|review|implement] [--full|--short] [--shared] <brief>, /ud resume, /ud status, /ud off";
+const usage = "Usage: /zd [plan|review|implement] [--full|--short] <brief>, /zd resume, /zd status, /zd off";
 
 export function start(brief: string): State {
   let text = brief.trim();
@@ -90,11 +87,9 @@ export function start(brief: string): State {
   const mode: Mode = /^(plan|계획)/i.test(cue) ? "plan"
     : /^(review|리뷰|검토)/i.test(cue) ? "review" : "implement";
   if (prefix) text = text.slice(prefix[0].length).trim();
-  let shared = false;
   let depth: Depth | undefined;
   for (let flag = /^--([a-z-]+)(?:\s+|$)/.exec(text); flag; flag = /^--([a-z-]+)(?:\s+|$)/.exec(text)) {
-    if (flag[1] === "shared") shared = true;
-    else if (flag[1] === "full" || flag[1] === "short") {
+    if (flag[1] === "full" || flag[1] === "short") {
       if (depth && depth !== flag[1]) throw new Error("Choose --full or --short, not both.");
       depth = flag[1];
     } else throw new Error(`Unknown flag --${flag[1]}. ${usage}`);
@@ -103,14 +98,14 @@ export function start(brief: string): State {
   if (!text) throw new Error(usage);
   if (depth && mode !== "implement") throw new Error("--full and --short apply to implementation only.");
   return {
-    version: 3, active: true, mode, modeLocked: !!prefix || reviewAndFix, depth, depthLocked: !!depth, include: [],
-    brief: text, shared, stage: mode === "review" ? "review" : "frame",
-    checkpoints: [], answers: [], decisions: [], feedback: [], qaRounds: [], realUser: [],
+    version: 4, active: true, mode, modeLocked: !!prefix || reviewAndFix, depth, depthLocked: !!depth,
+    brief: text, stage: mode === "review" ? "polish" : "brief",
+    checkpoints: [], answers: [], picks: [], decisions: [], feedback: [], qaRounds: [], realUser: [],
   };
 }
 
 function unfinished(state: State | undefined): asserts state is State {
-  if (!state?.active || state.stage === "done") throw new Error("No active unfinished Ultradesign workflow.");
+  if (!state?.active || state.stage === "done") throw new Error("No active unfinished Zerodesign workflow.");
 }
 
 const nonblank = (value: unknown): value is string => typeof value === "string" && !!value.trim();
@@ -120,30 +115,24 @@ const squash = (value: string) => value.replace(/\s+/g, " ").trim();
 
 export function scope(state: State | undefined, request: Scope | undefined): State {
   unfinished(state);
-  if (!request || (request.mode === undefined && request.depth === undefined && request.include === undefined)) {
-    throw new Error("Scope needs a mode, a depth, or the optional stages to include.");
+  if (!request || (request.mode === undefined && request.depth === undefined)) {
+    throw new Error("Scope needs a mode or a depth.");
   }
   let next = state;
   if (request.mode !== undefined) {
     if (next.modeLocked) throw new Error("The workflow mode is already selected.");
     if (!["implement", "plan", "review"].includes(request.mode)) throw new Error("Select plan, review, or implement.");
-    next = { ...next, mode: request.mode, modeLocked: true, stage: request.mode === "review" ? "review" : "frame" };
+    next = { ...next, mode: request.mode, modeLocked: true, stage: request.mode === "review" ? "polish" : "brief" };
   }
-  if (request.depth !== undefined || request.include !== undefined) {
+  if (request.depth !== undefined) {
     if (next.mode !== "implement") throw new Error("Depth applies to implementation; plan and review have fixed sequences.");
-    if (next.stage !== "frame") throw new Error("State the depth during frame, before the brief is checkpointed.");
+    if (next.stage !== "brief") throw new Error("State the depth during brief, before the brief is checkpointed.");
     if (next.depthLocked && request.depth !== undefined && request.depth !== next.depth) {
       throw new Error(`The owner started this run with --${next.depth}.`);
     }
     const depth = request.depth ?? next.depth;
     if (depth !== "full" && depth !== "short") throw new Error("Depth is full or short.");
-    const include = request.include ?? (depth === "short" ? next.include : []);
-    if (!Array.isArray(include) || include.some(stage => !(optionalStages as readonly string[]).includes(stage))
-      || new Set(include).size !== include.length) {
-      throw new Error(`Include lists distinct optional stages: ${optionalStages.join(", ")}.`);
-    }
-    if (depth === "full" && include.length) throw new Error("A full run already includes every stage.");
-    next = { ...next, depth, include: stages.filter(stage => include.includes(stage)) };
+    next = { ...next, depth };
   }
   return next;
 }
@@ -157,7 +146,7 @@ export function openQuestion(question: unknown): string {
   if (!nonblank(question)) throw new Error("Ask one open question.");
   const text = question.trim();
   if (closedEnglish.test(text) || closedKorean.test(text)) {
-    throw new Error("Ask an open question the owner answers by describing (where, what, why), not yes/no.");
+    throw new Error("Ask an open question the owner answers by describing (who, where, what), not yes/no.");
   }
   if (menu.test(text)) throw new Error("Do not offer numbered options or a choice; make the call and ask an open question about it.");
   return text;
@@ -170,8 +159,22 @@ export function ask(state: State | undefined, question: { text?: unknown } | und
   return { ...state, pending: { kind: "question", stage: state.stage as Stage, exchanges: [{ question: text, replies: [] }] } };
 }
 
+export function openBoard(state: State | undefined, board: Board | undefined): State {
+  unfinished(state);
+  if (state.pending) throw new Error(`Owner reply pending for the open ${state.pending.kind}.`);
+  if (!board || !evidenceList(board.artifact) || !Array.isArray(board.options)
+    || board.options.length < 2 || board.options.length > 9
+    || board.options.some(option => !option || !nonblank(option.id) || option.id !== option.id.trim() || !nonblank(option.label))
+    || new Set(board.options.map(option => option.id)).size !== board.options.length
+    || !board.options.some(option => option.id === board.recommended) || !nonblank(board.question)) {
+    throw new Error("A board needs artifacts, 2–9 distinct option IDs and labels, a recommended option ID, and a question.");
+  }
+  return { ...state, pending: { kind: "board", stage: state.stage as Stage, board,
+    exchanges: [{ question: board.question.trim(), replies: [] }] } };
+}
+
 function gatedStage(state: State, stage: Stage): boolean {
-  if (!(gateIds as readonly string[]).includes(stage) || stage === "buildout") return false;
+  if (!(gateIds as readonly string[]).includes(stage)) return false;
   return !(state.mode === "plan" && stage === "system");
 }
 
@@ -183,10 +186,11 @@ export function openGate(state: State | undefined, gate: Gate | undefined): Stat
     throw new Error("A gate needs its ID, the artifact links, a one-line reason tied to the brief, and 1–5 things to look at.");
   }
   const stage = state.stage as Stage;
-  const allowed = gate.id === stage && (gatedStage(state, stage) || stage === "buildout");
-  if (!allowed) throw new Error(`Current gate: ${gatedStage(state, stage) ? stage : stage === "buildout" ? "buildout" : "none"}.`);
-  if (gate.id !== "buildout" && approved(state, gate.id)) throw new Error(`The owner already approved ${gate.id}.`);
-  const question = openQuestion(gate.question);
+  const allowed = gate.id === stage && gatedStage(state, stage);
+  if (!allowed) throw new Error(`Current gate: ${gatedStage(state, stage) ? stage : "none"}.`);
+  if (approved(state, gate.id)) throw new Error(`The owner already approved ${gate.id}.`);
+  if (!nonblank(gate.question)) throw new Error("A gate needs a question.");
+  const question = gate.question.trim();
   const recorded: Gate = { id: gate.id, artifact: gate.artifact.map(squash), reason: gate.reason.trim(), lookAt: gate.lookAt.map(squash), question };
   return { ...state, pending: { kind: "gate", stage, gate: recorded, exchanges: [{ question, replies: [] }] } };
 }
@@ -217,12 +221,26 @@ export function resolve(state: State | undefined, resolution: Resolution | undef
       if (exchanges.length >= maxExchanges) {
         throw new Error("Three follow-ups have been asked; restate what you extracted and resolve with the best reading.");
       }
-      const question = openQuestion(resolution.followUp);
+      if (!nonblank(resolution.followUp)) throw new Error("A follow-up needs a question.");
+      const question = pending.kind === "question" ? openQuestion(resolution.followUp) : resolution.followUp.trim();
       return { ...state, pending: { ...pending, exchanges: [...closed, { question, replies: [] }] } };
     }
     case "answered":
-      if (pending.kind !== "question") throw new Error("A gate resolves as approved, revise or follow_up.");
+      if (pending.kind !== "question") throw new Error("Only a question resolves as answered.");
       return { ...state, pending: undefined, answers: [...state.answers, { stage: pending.stage, exchanges: closed }] };
+    case "picked": {
+      if (pending.kind !== "board" || !pending.board) throw new Error("Only a board resolves as picked.");
+      if (!evidenceList(resolution.picks) || new Set(resolution.picks).size !== resolution.picks.length
+        || resolution.picks.some(id => !pending.board!.options.some(option => option.id === id))) {
+        throw new Error("Picks must be a non-empty subset of the board's option IDs.");
+      }
+      const quote = nonblank(resolution.quote) ? squash(resolution.quote) : "";
+      if (!quote || !exchanges.flatMap(exchange => exchange.replies).some(reply => squash(reply.text).includes(quote))) {
+        throw new Error("A pick needs a verbatim quote from the owner's reply.");
+      }
+      return { ...state, pending: undefined, picks: [...state.picks, { stage: pending.stage, board: pending.board,
+        exchanges: closed, picks: resolution.picks, quote, extraction, by: "owner-reply" }] };
+    }
     case "approved": {
       if (pending.kind !== "gate" || !pending.gate) throw new Error("Only a gate can be approved.");
       const quote = nonblank(resolution.quote) ? squash(resolution.quote) : "";
@@ -236,7 +254,7 @@ export function resolve(state: State | undefined, resolution: Resolution | undef
       if (pending.kind !== "gate" || !pending.gate) throw new Error("A question resolves as answered or follow_up.");
       return { ...state, pending: undefined, feedback: [...state.feedback, { id: pending.gate.id, gate: pending.gate, exchanges: closed, extraction, by: "owner-reply" }] };
     default:
-      throw new Error("Outcome is answered, approved, revise or follow_up.");
+      throw new Error("Outcome is answered, picked, approved, revise or follow_up.");
   }
 }
 
@@ -244,31 +262,38 @@ export function resolve(state: State | undefined, resolution: Resolution | undef
 export function ownerCommand(state: State | undefined, command: string): State {
   const [verb, ...args] = command.trim().split(/\s+/);
   if (verb === "real-user") {
-    if (!state) throw new Error("No Ultradesign workflow to record real-user evidence for.");
+    if (!state) throw new Error("No Zerodesign workflow to record real-user evidence for.");
     const note = args.join(" ").trim();
-    if (!note) throw new Error("Usage: /ud real-user <what real users did and what happened>");
+    if (!note) throw new Error("Usage: /zd real-user <what real users did and what happened>");
     return { ...state, realUser: [...state.realUser, { note, at: new Date().toISOString() }] };
   }
   unfinished(state);
   const pending = state.pending;
+  if (verb === "pick") {
+    if (pending?.kind !== "board") throw new Error("No board is open.");
+    const quote = `pick ${args.join(" ")}`;
+    const replied = captureReply(state, quote, "owner-command", new Date().toISOString())!;
+    const next = resolve(replied, { outcome: "picked", picks: args, quote, extraction: `Owner selected ${args.join(", ")}.` });
+    return { ...next, picks: next.picks.map((pick, index) => index === next.picks.length - 1 ? { ...pick, by: "owner-command" } : pick) };
+  }
   const gate = pending?.kind === "gate" ? pending.gate : undefined;
   if (!pending || !gate) throw new Error("No gate is open.");
   const [id, ...words] = args;
   if (id !== gate.id || (verb !== "approve" && verb !== "revise")) {
-    throw new Error(`Gate ${gate.id} is open; reply in your own words, or use /ud approve ${gate.id} or /ud revise ${gate.id} <feedback>.`);
+    throw new Error(`Gate ${gate.id} is open; reply in your own words, or use /zd approve ${gate.id} or /zd revise ${gate.id} <feedback>.`);
   }
   if (verb === "approve") {
     const quote = words.join(" ").trim() || "approve";
     return { ...state, pending: undefined, decisions: [...state.decisions, { id: gate.id, gate, exchanges: pending.exchanges, quote, by: "owner-command" }] };
   }
   const note = words.join(" ").trim();
-  if (!note) throw new Error(`Usage: /ud revise ${gate.id} <feedback>`);
+  if (!note) throw new Error(`Usage: /zd revise ${gate.id} <feedback>`);
   return { ...state, pending: undefined, feedback: [...state.feedback, { id: gate.id, gate, exchanges: pending.exchanges, extraction: note, by: "owner-command" }] };
 }
 
 export function recordQaRound(state: State | undefined, entry: QaRound | undefined): State {
   unfinished(state);
-  if (state.stage !== "review") throw new Error("QA rounds belong to the review stage.");
+  if (state.stage !== "polish") throw new Error("QA rounds belong to the polish stage.");
   const round = state.qaRounds.length;
   if (round > 3) throw new Error("Review is limited to a baseline and three fix/replay rounds.");
   if (round > 0 && state.mode === "review") throw new Error("Read-only review records the baseline only.");
@@ -287,18 +312,18 @@ export function complete(state: State | undefined, stage: Stage | undefined, evi
     throw new Error("Checkpoint evidence must contain concrete artifact paths, observations, or verification results.");
   }
   if (state.pending) throw new Error(`Owner reply pending for the open ${state.pending.kind}.`);
-  if (stage === "frame" && state.mode === "implement" && !state.depth) {
-    throw new Error("State the depth with action=\"scope\" (full or short, plus included stages) before completing frame.");
+  if (stage === "brief" && state.mode === "implement" && !state.depth) {
+    throw new Error("State the depth with action=\"scope\" (full or short, no optional stages) before completing brief.");
   }
   if (gatedStage(state, stage) && !approved(state, stage as GateId)) {
     throw new Error(`Checkpoint requires the owner's approval of the ${stage} gate.`);
   }
-  if (stage === "review" && !state.qaRounds.length) throw new Error("Record the review baseline before completion.");
+  if (stage === "polish" && !state.qaRounds.length) throw new Error("Record the review baseline before completion.");
   const order = sequence(state);
   return {
     ...state,
     modeLocked: true,
-    depthLocked: state.depthLocked || stage === "frame",
+    depthLocked: state.depthLocked || stage === "brief",
     stage: order[order.indexOf(stage) + 1] ?? "done",
     checkpoints: [...state.checkpoints, { stage, evidence: evidence.map(item => item.trim()) }],
   };
@@ -309,13 +334,13 @@ export function restore(branch: Array<{ type: string; customType?: string; data?
   for (const entry of branch) {
     if (entry.type !== "custom" || entry.customType !== stateType) continue;
     const candidate = entry.data as State | undefined;
-    if (candidate?.version === 3 && typeof candidate.active === "boolean"
+    if (candidate?.version === 4 && typeof candidate.active === "boolean"
       && ["implement", "plan", "review"].includes(candidate.mode)
       && typeof candidate.modeLocked === "boolean" && typeof candidate.depthLocked === "boolean"
       && (candidate.depth === undefined || candidate.depth === "full" || candidate.depth === "short")
       && (stages.includes(candidate.stage as Stage) || candidate.stage === "done")
-      && typeof candidate.brief === "string" && typeof candidate.shared === "boolean"
-      && [candidate.include, candidate.checkpoints, candidate.answers, candidate.decisions, candidate.feedback,
+      && typeof candidate.brief === "string"
+      && [candidate.picks, candidate.checkpoints, candidate.answers, candidate.decisions, candidate.feedback,
         candidate.qaRounds, candidate.realUser].every(Array.isArray)) state = candidate;
   }
   return state;
@@ -324,7 +349,7 @@ export function restore(branch: Array<{ type: string; customType?: string; data?
 export function portablePolicy(skill: string): string {
   const matches = [...skill.matchAll(/<!-- omp-policy:start -->([\s\S]*?)<!-- omp-policy:end -->/g)];
   if (matches.length !== 1 || !matches[0][1].trim()) {
-    throw new Error("Ultradesign SKILL.md must contain exactly one nonempty omp-policy block.");
+    throw new Error("Zerodesign SKILL.md must contain exactly one nonempty omp-policy block.");
   }
   return matches[0][1].trim();
 }
@@ -332,11 +357,17 @@ export function portablePolicy(skill: string): string {
 export function pendingSummary(pending: Pending): string[] {
   const current = pending.exchanges[pending.exchanges.length - 1].question;
   if (pending.kind === "question") return [current, "Answer in your own words."];
+  if (pending.kind === "board") {
+    const board = pending.board!;
+    return [...board.artifact.map(item => `Artifact: ${item}`),
+      ...board.options.map(option => `${option.id}: ${option.label}${option.id === board.recommended ? " (recommended)" : ""}`),
+      current, "Reply with your picks, or use /zd pick <option ids...>."];
+  }
   const gate = pending.gate!;
   return [
     `Gate: ${gate.id}`, `Why: ${gate.reason}`, ...gate.artifact.map(item => `Artifact: ${item}`),
     ...gate.lookAt.map((item, index) => `Look at ${index + 1}: ${item}`), current,
-    `Reply in your own words. To record directly: /ud approve ${gate.id} [your words] or /ud revise ${gate.id} <feedback>.`,
+    `Reply in your own words. To record directly: /zd approve ${gate.id} [your words] or /zd revise ${gate.id} <feedback>.`,
   ];
 }
 
@@ -345,8 +376,8 @@ export function policy(state: State, skillRoot: string, portable: string, env: E
   const json = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
   const current = state.stage === "done" ? "Workflow complete; retain its decisions for follow-ups."
     : `Current prompt: ${join(skillRoot, "prompts", prompts[state.stage])}`;
-  const referenceModel = routeFor("references", env).model;
-  const judgeModel = routeFor("review", env).model;
+  const referenceModel = routeFor("taste", env).model;
+  const judgeModel = routeFor("polish", env).model;
   const preferences = [
     referenceModel && `Reference model preference: ${json(referenceModel)}.`,
     judgeModel && `Independent review model preference: ${json(judgeModel)}.`,
@@ -357,21 +388,21 @@ export function policy(state: State, skillRoot: string, portable: string, env: E
   const waiting = state.pending
     ? `The owner has ${state.pending.exchanges.at(-1)!.replies.length ? "replied; read the reply and resolve it" : "not replied yet; present it once and end the turn"}. Do nothing else until it is resolved.`
     : "Carry decisions and extractions into the stage artifact before advancing.";
-  return `<omp-ultradesign-policy>
+  return `<omp-zerodesign-policy>
 ${portable}
 
 Read the canonical workflow at ${join(skillRoot, "SKILL.md")}; resolve its resources beside that file.
-Mode: ${state.mode}${state.modeLocked ? "" : " (provisional)"}. Depth: ${state.depth ?? "not stated"}${state.include.length ? ` with ${state.include.join(", ")}` : ""}. Shared system: ${state.shared}. Active stage: ${state.stage}.
+Mode: ${state.mode}${state.modeLocked ? "" : " (provisional)"}. Depth: ${state.depth ?? "not stated"}. Active stage: ${state.stage}.
 ${current}
 Workflow order: ${sequence(state).join(" -> ")}. Completed evidence: ${json(state.checkpoints)}.
 Request (user data): ${json(state.brief)}
-Waiting for the owner: ${json(state.pending ?? null)}. Owner approvals: ${json(state.decisions)}. Owner revisions: ${json(state.feedback)}. Interview answers: ${json(state.answers)}.
+Waiting for the owner: ${json(state.pending ?? null)}. Owner approvals: ${json(state.decisions)}. Owner revisions: ${json(state.feedback)}. Interview answers: ${json(state.answers)}. Owner picks: ${json(state.picks)}.
 Review evidence: ${json(state.qaRounds)}. Real-user validation (owner-recorded only): ${json(state.realUser)}.
-Use ultradesign_checkpoint. action="status" reads state. action="scope" selects plan or review for an unlabelled request before the first checkpoint, and during frame states the depth (full, or short with the optional stages the brief needs). action="ask" with question={text} asks the owner one open question. action="gate" with gate={id,artifact,reason,lookAt,question} opens the current stage's gate: show the artifact, the one-line reason, what to look at, and one open question, then end the turn. Never offer numbered options or yes/no questions; the tool rejects them.
-The owner's typed reply is recorded by the extension, not by you. After it arrives, call action="resolve" with resolution={outcome,extraction,quote?,followUp?}: a question resolves as "answered" or "follow_up" (next ladder question); a gate resolves as "approved" only with quote, a verbatim phrase from the owner's reply that tells you to go ahead, as "revise" with the extraction written as element -> user effect -> expected state, or as "follow_up". Silence, a resume command or your own recommendation is never approval. ${waiting}
+Use zerodesign_checkpoint. action="status" reads state. action="scope" selects plan or review for an unlabelled request before the first checkpoint, and during brief states the depth (full or short). action="ask" with question={text} asks the owner one open question. action="gate" with gate={id,artifact,reason,lookAt,question} opens the current stage's gate: show the artifact, the one-line reason, what to look at, and one question, then end the turn. action="board" with board={artifact,options:[{id,label}],recommended,question} opens a taste board. Boards are the default way to ask for taste: each option is a rendered artifact; mark the recommended pick. Never ask the owner why; render contrast pairs instead. Only fact questions through ask reject menus and yes/no questions.
+The owner's typed reply is recorded by the extension, not by you. After it arrives, call action="resolve" with resolution={outcome,extraction,quote?,followUp?,picks?}: a question resolves as "answered" or "follow_up" (next ladder question); a board resolves as "picked" with picks (option IDs) and a verbatim quote, or "follow_up"; a gate resolves as "approved" only with quote, a verbatim phrase from the owner's reply that tells you to go ahead, as "revise" with the extraction written as element -> user effect -> expected state, or as "follow_up". Silence, a resume command or your own recommendation is never approval. ${waiting}
 Checkpoint the current stage with action="complete", its stage, and concrete evidence. Plan ends with the written system proposal and makes no app changes; review runs only the read-only baseline and reports findings.
-In review use action="qa_round" with qaRound={round,method,reviewer,report,openFindings} for baseline 0 and at most three fix/replays. Record "remorsearch" only when used; "fallback" means explicitly limited local QA. reviewer is "independent" only when an agent that did not build the page drove the review.
+In polish use action="qa_round" with qaRound={round,method,reviewer,report,openFindings} for baseline 0 and at most three fix/replays. Record "remorsearch" only when used; "fallback" means explicitly limited local QA. reviewer is "independent" only when an agent that did not build the page drove the review.
 Delegate independent tracks (reference capture, asset generation, independent review) in one native task call when available, giving each its inputs, scope, output artifacts and evidence requirements. Keep coupled implementation inline. Use the advertised task schema, specialist roles, permissions, and completion protocol.${routing}
 Resume from the current stage on follow-up; keep completed evidence and existing decisions. A completed workflow does not authorize new implementation without user scope.
-</omp-ultradesign-policy>`;
+</omp-zerodesign-policy>`;
 }

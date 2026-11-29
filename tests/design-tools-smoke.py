@@ -14,12 +14,12 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOLS = ROOT / "skills/ultradesign/scripts"
+TOOLS = ROOT / "skills/zerodesign/scripts"
 
 
 class DesignTools(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix="ultradesign-tools-")
+        self.directory = tempfile.TemporaryDirectory(prefix="zerodesign-tools-")
         self.root = Path(self.directory.name)
         self.design = self.root / "DESIGN.md"
         self.css = self.root / "tokens.css"
@@ -174,7 +174,7 @@ motion:
         result = self.run_cli("design-lint", self.design, "--executable", binary)
         actual = json.loads(result.stdout)
         self.assertEqual(actual["findings"], report["findings"])
-        self.assertTrue(actual["ultradesign"]["policyPassed"])
+        self.assertTrue(actual["zerodesign"]["policyPassed"])
         self.run_cli("design-lint", self.design, "--executable", binary, "--fail-on", "warning", expected=1)
         self.run_cli("design-lint", self.design, "--executable", str(binary) + "-missing", expected=2)
         binary.write_text("#!/usr/bin/env python3\nprint('not JSON')\n")

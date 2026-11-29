@@ -31,15 +31,15 @@ export async function adapterFiles(host, { root = repository } = {}) {
   const { name: packageName, version, description } = JSON.parse(await readFile(path.join(root, 'package.json'), 'utf8'));
   const files = new Map();
   const internal = host === 'gemini' || host === 'opencode';
-  const skillName = internal ? 'ultradesign-workflow' : 'ultradesign';
-  for (const [name, bytes] of await tree(path.join(root, 'skills/ultradesign'))) {
+  const skillName = internal ? 'zerodesign-workflow' : 'zerodesign';
+  for (const [name, bytes] of await tree(path.join(root, 'skills/zerodesign'))) {
     const content = name === 'SKILL.md' && internal
-      ? bytes.toString().replace(/^name: ultradesign\r?$/m, `name: ${skillName}`)
+      ? bytes.toString().replace(/^name: zerodesign\r?$/m, `name: ${skillName}`)
       : bytes;
     files.set(`skills/${skillName}/${name}`, content);
   }
   const pointer = `../skills/${skillName}/SKILL.md`;
-  const command = `---\ndescription: Run the Ultradesign workflow\n---\n\nRead [the canonical Ultradesign workflow](${pointer}) relative to this command file. Start or resume the user's task from its recorded stage, keeping explicit human decisions at each taste gate.\n\nUser task: $ARGUMENTS\n`;
+  const command = `---\ndescription: Run the Zerodesign workflow\n---\n\nRead [the canonical Zerodesign workflow](${pointer}) relative to this command file. Start or resume the user's task from its recorded stage, keeping explicit human decisions at each taste gate.\n\nUser task: $ARGUMENTS\n`;
   if (host === 'omp') {
     files.set('package.json', json({
       name: packageName, version, type: 'module',
@@ -49,15 +49,15 @@ export async function adapterFiles(host, { root = repository } = {}) {
       files.set(`adapters/omp/${name}`, bytes);
     }
   } else if (host === 'claude') {
-    files.set('commands/ud.md', command);
+    files.set('commands/zd.md', command);
   } else if (internal) {
-    for (const name of ['ud', 'ultradesign']) {
+    for (const name of ['zd', 'zerodesign']) {
       files.set(`commands/${name}.${host === 'gemini' ? 'toml' : 'md'}`, host === 'gemini'
-        ? `description = "Run the Ultradesign workflow"\nprompt = """\nRead the installed ultradesign-workflow SKILL.md and resolve its resources relative to that skill directory. Start or resume at the recorded stage, keeping explicit human decisions at each taste gate.\n\nUser task: {{args}}\n"""\n`
+        ? `description = "Run the Zerodesign workflow"\nprompt = """\nRead the installed zerodesign-workflow SKILL.md and resolve its resources relative to that skill directory. Start or resume at the recorded stage, keeping explicit human decisions at each taste gate.\n\nUser task: {{args}}\n"""\n`
         : command);
     }
   } else {
-    files.set('skills/ud/SKILL.md', '---\nname: ud\ndescription: Run the human-guided Ultradesign workflow.\n---\n\nRead [the canonical Ultradesign workflow](../ultradesign/SKILL.md) relative to this skill directory. Carry the current user task through its recorded stage and wait for explicit human decisions at taste gates. Preserve the complete task, including spaces, quotes, and non-English text.\n');
+    files.set('skills/zd/SKILL.md', '---\nname: zd\ndescription: Run the human-guided Zerodesign workflow.\n---\n\nRead [the canonical Zerodesign workflow](../zerodesign/SKILL.md) relative to this skill directory. Carry the current user task through its recorded stage and wait for explicit human decisions at taste gates. Preserve the complete task, including spaces, quotes, and non-English text.\n');
   }
   if (host === 'antigravity') {
     files.set('plugin.json', json({ name: packageName, version, description, skills: './skills/' }));
@@ -116,8 +116,8 @@ export function installDirectory(host, scope, { cwd = process.cwd(), home = home
   requireHost(host);
   if (!['project', 'user'].includes(scope)) throw new Error('Explicit --scope project|user is required.');
   const roots = scope === 'project'
-    ? { omp: '.omp/extensions/ultradesign', claude: '.claude', codex: '.agents', antigravity: '.agents', opencode: '.opencode', cursor: '.cursor', gemini: '.gemini' }
-    : { omp: '.omp/agent/extensions/ultradesign', claude: '.claude', codex: '.agents', antigravity: '.gemini/config', opencode: '.config/opencode', cursor: '.cursor', gemini: '.gemini' };
+    ? { omp: '.omp/extensions/zerodesign', claude: '.claude', codex: '.agents', antigravity: '.agents', opencode: '.opencode', cursor: '.cursor', gemini: '.gemini' }
+    : { omp: '.omp/agent/extensions/zerodesign', claude: '.claude', codex: '.agents', antigravity: '.gemini/config', opencode: '.config/opencode', cursor: '.cursor', gemini: '.gemini' };
   return path.resolve(scope === 'project' ? cwd : home, roots[host]);
 }
 

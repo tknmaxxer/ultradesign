@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { parseArgs } from 'node:util';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const template = path.join(root, 'skills/ultradesign/assets/templates/storybook');
+const template = path.join(root, 'skills/zerodesign/assets/templates/storybook');
 const { values } = parseArgs({ options: { app: { type: 'string' }, out: { type: 'string' } } });
 assert.equal(Boolean(values.app), Boolean(values.out), 'Supply both --app and --out, or neither');
 const source = (file) => readFile(path.join(template, file), 'utf8');
@@ -39,7 +39,7 @@ if (values.app) {
   const out = path.resolve(values.out);
   const scratch = path.join(homedir(), 'dev/scratch');
   await mkdir(scratch, { recursive: true });
-  const fixture = await mkdtemp(path.join(scratch, 'ud-storybook-preview-'));
+  const fixture = await mkdtemp(path.join(scratch, 'zd-storybook-preview-'));
   await mkdir(out, { recursive: true });
   try {
     await cp(template, fixture, { recursive: true });
@@ -48,10 +48,10 @@ if (values.app) {
       recursive: true, dereference: true, mode: constants.COPYFILE_FICLONE,
     });
     const metadata = JSON.parse(await readFile(path.join(app, 'package.json'), 'utf8'));
-    await writeFile(path.join(fixture, 'package.json'), JSON.stringify({ ...metadata, name: 'ud-system-fixture', type: 'module' }));
+    await writeFile(path.join(fixture, 'package.json'), JSON.stringify({ ...metadata, name: 'zd-system-fixture', type: 'module' }));
     const require = createRequire(path.join(fixture, 'package.json'));
-    const generate = ['run', '--script', path.join(root, 'skills/ultradesign/scripts/design-tokens'),
-      path.join(root, 'skills/ultradesign/assets/templates/design-contract.md'),
+    const generate = ['run', '--script', path.join(root, 'skills/zerodesign/scripts/design-tokens'),
+      path.join(root, 'skills/zerodesign/assets/templates/design-contract.md'),
       '--out', path.join(fixture, 'generated/tokens.css'),
       '--catalog', path.join(fixture, 'generated/catalog.generated.json'),
       '--ts', path.join(fixture, 'generated/tokens.ts')];
@@ -93,7 +93,7 @@ if (values.app) {
           await page.getByRole('heading', { name: new RegExp(`${title}$`), level: 1 }).waitFor();
           if (title === 'Motion') {
             await page.waitForFunction(() => {
-              const subjects = [...document.querySelectorAll('.ud-motion-subject')];
+              const subjects = [...document.querySelectorAll('.zd-motion-subject')];
               return subjects.length === 2 && document.getAnimations().every((animation) => animation.playState === 'finished')
                 && subjects.every((subject) => {
                   const bounds = subject.getBoundingClientRect();

@@ -3,7 +3,7 @@
 # dependencies = []
 # ///
 """A2UI validator, hierarchy check and screen-map regressions. Run: uv run --script tests/a2ui-tools-smoke.py
-hierarchy-check needs Playwright Chromium (uv run --script skills/ultradesign/scripts/visual-qa.py --install-browser)."""
+hierarchy-check needs Playwright Chromium (uv run --script skills/zerodesign/scripts/visual-qa.py --install-browser)."""
 
 import copy
 import json
@@ -13,10 +13,10 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-TOOLS = ROOT / "skills/ultradesign/scripts"
+TOOLS = ROOT / "skills/zerodesign/scripts"
 CATALOG_ID = "https://example.test/a2ui/handoff/v1/catalog.json"
 BOUND = {"$ref": "#/$defs/BoundText"}
-ROLE = lambda role: {"extensions": {"ud_role": role}}
+ROLE = lambda role: {"extensions": {"zd_role": role}}
 
 CATALOG = {
     "$schema": "https://json-schema.org/draft/2020-12/schema", "$id": CATALOG_ID, "catalogId": CATALOG_ID,
@@ -61,15 +61,15 @@ TABLE = {"screen": "handoff", "frame": "stack", "primaryAction": "confirm", "ite
 ]}
 PAGE = """<!doctype html><meta charset="utf-8"><style>body{{margin:0;font-family:sans-serif}}
 .p1{{font-size:{p1}px}}.p3{{font-size:13px}}button{{font-size:15px;margin-top:{gap}px}}</style>
-<header>Product</header><main data-ud-surface="handoff">
-<p data-ud-id="title" data-ud-component="Line" data-ud-emphasis="p3" class="p3">Night handoff</p>
-<p data-ud-id="retry" data-ud-component="Line" data-ud-emphasis="p1" class="p1">Recheck 2 retries at 22:00 KST</p>
-<button data-ud-id="confirm" data-ud-component="Button" data-ud-emphasis="{button}">Confirm</button></main>"""
+<header>Product</header><main data-zd-surface="handoff">
+<p data-zd-id="title" data-zd-component="Line" data-zd-emphasis="p3" class="p3">Night handoff</p>
+<p data-zd-id="retry" data-zd-component="Line" data-zd-emphasis="p1" class="p1">Recheck 2 retries at 22:00 KST</p>
+<button data-zd-id="confirm" data-zd-component="Button" data-zd-emphasis="{button}">Confirm</button></main>"""
 
 
 class A2uiTools(unittest.TestCase):
     def setUp(self):
-        self.directory = tempfile.TemporaryDirectory(prefix="ultradesign-a2ui-")
+        self.directory = tempfile.TemporaryDirectory(prefix="zerodesign-a2ui-")
         self.root = Path(self.directory.name)
 
     def tearDown(self):
@@ -151,7 +151,7 @@ class A2uiTools(unittest.TestCase):
         catalog["components"]["Frame"]["properties"]["href"] = {"type": "string"}
         catalog["components"]["Frame"]["properties"]["children"] = {"type": "array", "items": {"type": "string"}}
         findings = json.dumps(self.validate(catalog=catalog, table=None, expected=1))
-        for message in ("Style lives in the renderer", "ud_role", "enum of approved targets", "ChildList"):
+        for message in ("Style lives in the renderer", "zd_role", "enum of approved targets", "ChildList"):
             self.assertIn(message, findings)
 
     def test_screen_map_board(self):

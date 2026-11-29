@@ -129,7 +129,7 @@ class BoardSmoke(unittest.TestCase):
 
     def test_throttle_is_shared_across_outputs_and_source_origins(self):
         sys.dont_write_bytecode = True
-        sys.path.insert(0, str(ROOT / "skills/ultradesign/scripts"))
+        sys.path.insert(0, str(ROOT / "skills/zerodesign/scripts"))
         from reference_board_http import INTERVAL, PublicCache
 
         with tempfile.TemporaryDirectory() as folder:
@@ -150,7 +150,7 @@ class BoardSmoke(unittest.TestCase):
             self.assertGreaterEqual(requests[1] - requests[0], 2.0)
 
     def test_portable_entry_defaults_to_working_directory_and_keeps_curated_ids(self):
-        canonical = ROOT / "skills/ultradesign/scripts/reference-board"
+        canonical = ROOT / "skills/zerodesign/scripts/reference-board"
         with tempfile.TemporaryDirectory() as folder:
             command = ["uv", "run", "--script", str(canonical), "landing hero", "--kind", "screen",
                        "--platform", "web", "--offline", "--name", "curated", "--cdp",

@@ -9,8 +9,8 @@ import { parseArgs } from 'node:util';
 
 const { values } = parseArgs({ options: { app: { type: 'string' } } });
 if (!values.app) throw new Error('Use --app /path/to/app-with-guard-dependencies');
-const check = fileURLToPath(new URL('../skills/ultradesign/assets/templates/guard/check.mjs', import.meta.url));
-const root = await mkdtemp(path.join(tmpdir(), 'ud-guard-'));
+const check = fileURLToPath(new URL('../skills/zerodesign/assets/templates/guard/check.mjs', import.meta.url));
+const root = await mkdtemp(path.join(tmpdir(), 'zd-guard-'));
 let cases = 0;
 try {
   for (const dir of ['src/system', 'src/motion', 'src/scenes', 'generated']) {
@@ -25,7 +25,7 @@ try {
     systemEntries: ['src/system'], motionEntries: ['src/motion'], sceneEntries: ['src/scenes'],
     fontFaces: [],
   };
-  const configure = async () => writeFile(path.join(root, 'ud-guard.config.json'), JSON.stringify(config));
+  const configure = async () => writeFile(path.join(root, 'zd-guard.config.json'), JSON.stringify(config));
   await configure();
   const motion = `import { animate } from 'motion';
 import { gsap } from 'gsap';

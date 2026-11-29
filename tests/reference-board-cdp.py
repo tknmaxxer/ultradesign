@@ -23,7 +23,7 @@ import unittest
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRIPTS = ROOT / "skills/ultradesign/scripts"
+SCRIPTS = ROOT / "skills/zerodesign/scripts"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(SCRIPTS))
 from reference_board_cdp import PublicBrowser
@@ -84,7 +84,7 @@ class ControlledCDP(unittest.TestCase):
         cls.playwright = sync_playwright().start()
         cls.owner = cls.playwright.chromium.launch_persistent_context(
             str(cls.root / "chrome"), headless=True,
-            executable_path=os.environ.get("UD_CHROMIUM_PATH", "/usr/bin/google-chrome"),
+            executable_path=os.environ.get("ZD_CHROMIUM_PATH", "/usr/bin/google-chrome"),
             args=["--remote-debugging-port=0", "--remote-debugging-address=127.0.0.1",
                   "--host-resolver-rules=MAP fixture.example 127.0.0.1", "--no-proxy-server",
                   "--ignore-certificate-errors"],

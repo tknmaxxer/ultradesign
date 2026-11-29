@@ -8,10 +8,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-const script = fileURLToPath(new URL("../skills/ultradesign/scripts/visual-qa.py", import.meta.url));
-const reference = fileURLToPath(new URL("../skills/ultradesign/scripts/reference-capture.py", import.meta.url));
+const script = fileURLToPath(new URL("../skills/zerodesign/scripts/visual-qa.py", import.meta.url));
+const reference = fileURLToPath(new URL("../skills/zerodesign/scripts/reference-capture.py", import.meta.url));
 const probe = fileURLToPath(new URL("../evals/probe.py", import.meta.url));
-const dir = mkdtempSync(join(tmpdir(), "ud-visual-qa-"));
+const dir = mkdtempSync(join(tmpdir(), "zd-visual-qa-"));
 let foreignRequests = 0;
 const foreign = createServer((_req, res) => { foreignRequests++; res.end(); });
 let local;

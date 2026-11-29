@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url";
 import { Type } from "@sinclair/typebox";
 import { refreshPayload } from "./payload";
 import {
-  ask, captureReply, complete, gateIds, openGate, optionalStages, ownerCommand, pendingSummary, policy, portablePolicy,
+  ask, captureReply, complete, gateIds, openGate, openBoard, ownerCommand, pendingSummary, policy, portablePolicy,
   recordQaRound, resolve, restore, routeFor, scope, stages, start, stateType,
-  type Gate, type QaRound, type Resolution, type Scope, type Stage, type State,
+  type Board, type Gate, type QaRound, type Resolution, type Scope, type Stage, type State,
 } from "./workflow";
 
 // OMP 19.0.1 supplies TypeBox through its extension loader, without a package dependency.
@@ -17,9 +17,9 @@ interface Context {
   sessionManager: { getBranch(): Array<{ type: string; customType?: string; data?: unknown }> };
   ui: { setStatus(key: string, text: string | undefined): void };
 }
-type Action = "status" | "scope" | "ask" | "gate" | "resolve" | "qa_round" | "complete";
+type Action = "status" | "scope" | "ask" | "board" | "gate" | "resolve" | "qa_round" | "complete";
 interface Params extends Scope {
-  action: Action; stage?: Stage; evidence?: string[]; question?: { text: string }; gate?: Gate;
+  action: Action; stage?: Stage; evidence?: string[]; question?: { text: string }; gate?: Gate; board?: Board;
   resolution?: Resolution; qaRound?: QaRound;
 }
 interface Api {
@@ -40,13 +40,13 @@ interface Api {
 const text = Type.String({ minLength: 1 });
 const stageType = Type.Union(stages.map(stage => Type.Literal(stage)));
 
-export default function ultradesign(pi: Api): void {
-  pi.setLabel("ultradesign");
-  const skillRoot = fileURLToPath(new URL("../../skills/ultradesign/", import.meta.url));
-  const portable = portablePolicy(readFileSync(new URL("../../skills/ultradesign/SKILL.md", import.meta.url), "utf8"));
+export default function zerodesign(pi: Api): void {
+  pi.setLabel("zerodesign");
+  const skillRoot = fileURLToPath(new URL("../../skills/zerodesign/", import.meta.url));
+  const portable = portablePolicy(readFileSync(new URL("../../skills/zerodesign/SKILL.md", import.meta.url), "utf8"));
   let state: State | undefined;
-  const status = (ctx: Context) => ctx.ui.setStatus("ultradesign", state?.active
-    ? `UD ${state.mode}: ${state.pending ? `waiting for owner (${state.pending.gate?.id ?? "question"})` : state.stage}` : undefined);
+  const status = (ctx: Context) => ctx.ui.setStatus("zerodesign", state?.active
+    ? `ZD ${state.mode}: ${state.pending ? `waiting for owner (${state.pending.gate?.id ?? state.pending.kind})` : state.stage}` : undefined);
   const persist = (next: State, ctx: Context) => {
     state = next;
     pi.appendEntry(stateType, next);
@@ -57,9 +57,9 @@ export default function ultradesign(pi: Api): void {
     const config = routeFor(next.stage, process.env);
     if (config.model) {
       const model = ctx.models.resolve(config.model);
-      if (!model) throw new Error(`Ultradesign ${next.stage}: model ${config.model} is not available. Fix ULTRADESIGN_MODEL or ULTRADESIGN_MODELS.`);
+      if (!model) throw new Error(`Zerodesign ${next.stage}: model ${config.model} is not available. Fix ZERODESIGN_MODEL or ZERODESIGN_MODELS.`);
       if (ctx.model?.provider !== model.provider || ctx.model?.id !== model.id) {
-        if (!await pi.setModel(model)) throw new Error(`Ultradesign could not select ${config.model}.`);
+        if (!await pi.setModel(model)) throw new Error(`Zerodesign could not select ${config.model}.`);
       }
     }
     if (config.thinkingLevel) pi.setThinkingLevel(config.thinkingLevel);
@@ -77,10 +77,10 @@ export default function ultradesign(pi: Api): void {
     if (next) persist(next, ctx);
   });
   const handler = async (args: string, ctx: Context) => {
-    if (ctx.agent.kind !== "main") throw new Error("Ultradesign commands belong to the main session.");
+    if (ctx.agent.kind !== "main") throw new Error("Zerodesign commands belong to the main session.");
     const command = args.trim();
     if (command === "status") {
-      pi.sendMessage({ customType: "ultradesign:status", content: JSON.stringify(state ?? null, null, 2), display: true, details: state });
+      pi.sendMessage({ customType: "zerodesign:status", content: JSON.stringify(state ?? null, null, 2), display: true, details: state });
       return;
     }
     if (command === "off") {
@@ -89,45 +89,49 @@ export default function ultradesign(pi: Api): void {
     }
     if (/^real-user(?:\s|$)/.test(command)) {
       persist(ownerCommand(state, command), ctx);
-      pi.sendMessage({ customType: "ultradesign:status", display: true, content: "Real-user evidence recorded.", details: state?.realUser });
+      pi.sendMessage({ customType: "zerodesign:status", display: true, content: "Real-user evidence recorded.", details: state?.realUser });
       return;
     }
-    const decision = /^(approve|revise)(?:\s|$)/.test(command);
+    const decision = /^(approve|revise|pick)(?:\s|$)/.test(command);
     const resume = command === "resume" || (!command && state?.active);
     const next = decision ? ownerCommand(state, command) : resume ? state : start(command);
-    if (!next?.active) throw new Error("No active Ultradesign workflow to resume.");
+    if (!next?.active) throw new Error("No active Zerodesign workflow to resume.");
     if (resume && next.pending) {
-      pi.sendMessage({ customType: "ultradesign:pending", display: true, details: next.pending, content: pendingSummary(next.pending).join("\n") });
+      pi.sendMessage({ customType: "zerodesign:pending", display: true, details: next.pending, content: pendingSummary(next.pending).join("\n") });
       return;
     }
     if (resume && next.stage === "done") {
-      pi.sendMessage({ customType: "ultradesign:status", display: true, content: "Ultradesign workflow is complete.", details: next });
+      pi.sendMessage({ customType: "zerodesign:status", display: true, content: "Zerodesign workflow is complete.", details: next });
       return;
     }
     await route(next, ctx);
     if (next !== state) persist(next, ctx);
     // OMP owns command expansion. The queued user message is ordinary text.
-    pi.sendUserMessage(`Ultradesign ${decision ? "owner decision recorded in checkpoint state" : "request"}. Resume stage ${next.stage}.\n\n${next.brief}`);
+    pi.sendUserMessage(`Zerodesign ${decision ? "owner decision recorded in checkpoint state" : "request"}. Resume stage ${next.stage}.\n\n${next.brief}`);
   };
-  for (const name of ["ud", "ultradesign"]) {
+  for (const name of ["zd", "zerodesign"]) {
     pi.registerCommand(name, {
-      description: "Designer-workflow frontend design: [plan|review|implement] [--full|--short] [--shared] <brief>; approve, revise, real-user, resume, status, off",
+      description: "Designer-workflow frontend design: [plan|review|implement] [--full|--short] <brief>; approve, revise, pick, real-user, resume, status, off",
       handler,
     });
   }
   pi.registerTool({
-    name: "ultradesign_checkpoint",
-    label: "Ultradesign checkpoint",
+    name: "zerodesign_checkpoint",
+    label: "Zerodesign checkpoint",
     description: "Inspect the workflow, scope its mode and depth, ask the owner one open question, open a stage gate, resolve the owner's recorded reply, record a review round, or complete the current stage with evidence. Owner replies are recorded by the extension from the owner's own input.",
     loadMode: "essential",
     parameters: Type.Object({
-      action: Type.Union(["status", "scope", "ask", "gate", "resolve", "qa_round", "complete"].map(action => Type.Literal(action))),
+      action: Type.Union(["status", "scope", "ask", "board", "gate", "resolve", "qa_round", "complete"].map(action => Type.Literal(action))),
       mode: Type.Optional(Type.Union([Type.Literal("plan"), Type.Literal("review"), Type.Literal("implement")])),
       depth: Type.Optional(Type.Union([Type.Literal("full"), Type.Literal("short")])),
-      include: Type.Optional(Type.Array(Type.Union(optionalStages.map(stage => Type.Literal(stage))), { maxItems: optionalStages.length })),
       stage: Type.Optional(stageType),
       evidence: Type.Optional(Type.Array(text, { minItems: 1 })),
       question: Type.Optional(Type.Object({ text }, { additionalProperties: false })),
+      board: Type.Optional(Type.Object({
+        artifact: Type.Array(text, { minItems: 1 }),
+        options: Type.Array(Type.Object({ id: text, label: text }, { additionalProperties: false }), { minItems: 2, maxItems: 9 }),
+        recommended: text, question: text,
+      }, { additionalProperties: false })),
       gate: Type.Optional(Type.Object({
         id: Type.Union(gateIds.map(id => Type.Literal(id))),
         artifact: Type.Array(text, { minItems: 1 }),
@@ -136,10 +140,11 @@ export default function ultradesign(pi: Api): void {
         question: text,
       }, { additionalProperties: false })),
       resolution: Type.Optional(Type.Object({
-        outcome: Type.Union([Type.Literal("answered"), Type.Literal("approved"), Type.Literal("revise"), Type.Literal("follow_up")]),
+        outcome: Type.Union([Type.Literal("answered"), Type.Literal("picked"), Type.Literal("approved"), Type.Literal("revise"), Type.Literal("follow_up")]),
         extraction: text,
         quote: Type.Optional(text),
         followUp: Type.Optional(text),
+        picks: Type.Optional(Type.Array(text, { minItems: 1, uniqueItems: true })),
       }, { additionalProperties: false })),
       qaRound: Type.Optional(Type.Object({
         round: Type.Integer({ minimum: 0, maximum: 3 }),
@@ -154,8 +159,9 @@ export default function ultradesign(pi: Api): void {
       if (params.action !== "status") {
         let next: State;
         switch (params.action) {
-          case "scope": next = scope(state, { mode: params.mode, depth: params.depth, include: params.include }); break;
+          case "scope": next = scope(state, { mode: params.mode, depth: params.depth }); break;
           case "ask": next = ask(state, params.question); break;
+          case "board": next = openBoard(state, params.board); break;
           case "gate": next = openGate(state, params.gate); break;
           case "resolve": next = resolve(state, params.resolution); break;
           case "qa_round": next = recordQaRound(state, params.qaRound); break;
@@ -169,7 +175,7 @@ export default function ultradesign(pi: Api): void {
   });
   pi.on("before_agent_start", async (event, ctx) => {
     // Child roles/assignments remain host-owned. Never activate parent routing in a child.
-    const blocks = event.systemPrompt.filter((block: string) => !/^<omp-ultradesign-policy>/.test(block));
+    const blocks = event.systemPrompt.filter((block: string) => !/^<omp-zerodesign-policy>/.test(block));
     if (ctx.agent.kind !== "main" || !state?.active) {
       return blocks.length === event.systemPrompt.length ? undefined : { systemPrompt: blocks };
     }

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { createInterface } from "node:readline";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const temporary = await mkdtemp(join(tmpdir(), "ultradesign-omp-"));
+const temporary = await mkdtemp(join(tmpdir(), "zerodesign-omp-"));
 const copied = join(temporary, "copied-package");
 const work = join(temporary, "project");
 const agentDir = join(temporary, "agent");
@@ -21,9 +21,9 @@ for (const path of ["package.json", "adapters/omp", "skills"]) {
 }
 await writeFile(join(agentDir, "config.yml"), `
 modelRoles:
-  default: ultradesign-local/builder
-  smol: ultradesign-local/reference
-  slow: ultradesign-local/judge
+  default: zerodesign-local/builder
+  smol: zerodesign-local/reference
+  slow: zerodesign-local/judge
 task:
   batch: true
   steps: false
@@ -43,17 +43,17 @@ let parallelSent = false;
 let childrenInFlight = 0;
 let maximumParallelChildren = 0;
 let wireError;
-const owned = /<omp-ultradesign-policy>[\s\S]*?<\/omp-ultradesign-policy>/g;
+const owned = /<omp-zerodesign-policy>[\s\S]*?<\/omp-zerodesign-policy>/g;
 const systemText = payload => payload.messages.filter(message => ["system", "developer"].includes(message.role))
   .map(message => typeof message.content === "string" ? message.content : message.content.map(block => block.text ?? "").join("\n")).join("\n");
-const tool = args => ({ name: "ultradesign_checkpoint", arguments: args });
+const tool = args => ({ name: "zerodesign_checkpoint", arguments: args });
 const checkpoint = stage => tool({ action: "complete", stage, evidence: [`${stage}.json: scripted installed-host checkpoint evidence`] });
 const gate = id => tool({ action: "gate", gate: {
   id, artifact: [`https://share.example/${id}.html`], reason: `The ${id} artifact serves the brief's core task.`,
   lookAt: ["The first screen", "The contact path"],
   question: "Walk through it as your visitor: where did you stop or re-read, and what were you looking for?",
 } });
-const gated = (stage, mode) => ["frame", "structure", "references", "directions", "assets", "system", "motion", "map", "slice", "final"].includes(stage)
+const gated = (stage, mode) => ["brief", "taste", "direction", "system", "page", "polish"].includes(stage)
   && !(mode === "plan" && stage === "system");
 const between = (system, key, end) => JSON.parse(system.split(`${key}: `)[1].split(end)[0]);
 const server = Bun.serve({
@@ -70,10 +70,11 @@ const server = Bun.serve({
       const pending = stage ? between(system, "Waiting for the owner", ". Owner approvals:") : null;
       const decisions = stage ? between(system, "Owner approvals", ". Owner revisions:") : [];
       const feedback = stage ? between(system, "Owner revisions", ". Interview answers:") : [];
+      const picks = stage ? between(system, "Owner picks", ".\nReview evidence:") : [];
       const rounds = stage ? between(system, "Review evidence", ". Real-user validation") : [];
       const last = payload.messages.at(-1);
       const rejected = last?.role === "tool" && /Error|requires|needs|pending/.test(JSON.stringify(last.content));
-      received.push({ scenario, child, stage, mode, depth, pending, decisions, feedback, payload });
+      received.push({ scenario, child, stage, mode, depth, pending, decisions, feedback, picks, payload });
       let call;
       let text = `Observed ${scenario}, ${stage ?? "inactive"}.`;
       const replies = pending?.exchanges.at(-1).replies ?? [];
@@ -85,7 +86,9 @@ const server = Bun.serve({
         text = `Independent ${payload.model} evidence: inspected the assigned read-only fixture.`;
       } else if (pending && replies.length) {
         const words = replies.map(reply => reply.text).join(" ");
-        if (scenario === "followup" && attempts.length === 0) {
+        if (pending.kind === "board") {
+          call = tool({ action: "resolve", resolution: { outcome: "picked", picks: ["2"], quote: "2", extraction: "More breathing room." } });
+        } else if (scenario === "followup" && attempts.length === 0) {
           attempts.push("complete");
           call = checkpoint(stage);
         } else if (scenario === "followup" && attempts.length === 1) {
@@ -100,27 +103,32 @@ const server = Bun.serve({
             followUp: "Before we move on, is there a moment on this screen that still bothers you? Describe where." } });
         }
       } else if (stage && stage !== "done" && !pending) {
-        if (mode === "implement" && stage === "frame" && depth === "not stated") {
+        if (mode === "implement" && stage === "brief" && depth === "not stated") {
           call = scenario === "inferred-review" ? tool({ action: "scope", mode: "review" })
-            : scenario === "shared" ? tool({ action: "scope", depth: "full" })
-            : tool({ action: "scope", depth: "short", include: ["references"] });
-        } else if (stage === "review" && !rounds.length && scenario === "owner" && !parallelSent) {
+            : scenario === "full" ? tool({ action: "scope", depth: "full" })
+            : tool({ action: "scope", depth: "short" });
+        } else if (scenario === "full" && stage === "taste" && picks.length < 2) {
+          call = tool({ action: "board", board: {
+            artifact: ["https://share.example/board.html"], options: [{ id: "1", label: "Dense" }, { id: "2", label: "Airy" }],
+            recommended: "2", question: "1) Dense 2) Airy: pick one.",
+          } });
+        } else if (stage === "polish" && !rounds.length && scenario === "owner" && !parallelSent) {
           parallelSent = true;
           call = {
             name: "task",
             arguments: {
               context: "Installed-host transport check. Independent read-only reference and review evidence; no edits, commands, or tests.",
               tasks: [
-                { name: "References", agent: "scout", model: "ultradesign-local/reference",
+                { name: "References", agent: "scout", model: "zerodesign-local/reference",
                   task: "Return reference evidence from the supplied fixture context only. Do not call tools or edit.",
                   solutionSpace: "One fixed read-only evidence response." },
-                { name: "Review", agent: "reviewer", model: "ultradesign-local/judge",
+                { name: "Review", agent: "reviewer", model: "zerodesign-local/judge",
                   task: "Return independent review evidence from the supplied fixture context only. Do not call tools or edit.",
                   solutionSpace: "One fixed read-only evidence response." },
               ],
             },
           };
-        } else if (stage === "review" && !rounds.length) {
+        } else if (stage === "polish" && !rounds.length) {
           call = tool({ action: "qa_round", qaRound: { round: 0, method: "fallback", reviewer: "independent", report: "qa/baseline.md", openFindings: [] } });
         } else if (gated(stage, mode) && !decisions.some(decision => decision.id === stage) && !rejected) {
           call = gate(stage);
@@ -154,19 +162,19 @@ const env = {
   XDG_CACHE_HOME: join(temporary, "cache"),
   PI_CODING_AGENT_DIR: agentDir,
   OMP_PROFILE: "default", PI_PROFILE: "default",
-  ULTRADESIGN_TEST_URL: `http://127.0.0.1:${server.port}/v1`,
-  ULTRADESIGN_TEST_LOG: hookLog,
-  ULTRADESIGN_MODEL: "ultradesign-local/builder",
-  ULTRADESIGN_MODELS: JSON.stringify({
-    references: "ultradesign-local/reference", system: "ultradesign-local/architect", review: "ultradesign-local/judge",
+  ZERODESIGN_TEST_URL: `http://127.0.0.1:${server.port}/v1`,
+  ZERODESIGN_TEST_LOG: hookLog,
+  ZERODESIGN_MODEL: "zerodesign-local/builder",
+  ZERODESIGN_MODELS: JSON.stringify({
+    taste: "zerodesign-local/reference", system: "zerodesign-local/architect", polish: "zerodesign-local/judge",
   }),
-  ULTRADESIGN_THINKING_LEVEL: "off",
+  ZERODESIGN_THINKING_LEVEL: "off",
 };
 const args = [
   "--mode", "rpc", "--offline", "--no-title", "--no-prewalk", "--no-lsp", "--no-judge",
   "--no-skills", "--no-rules", "--no-context-files", "--auto-approve",
-  "--model", "ultradesign-local/builder",
-  "--session-dir", sessionDir, "--tools", "read,task,ultradesign_checkpoint",
+  "--model", "zerodesign-local/builder",
+  "--session-dir", sessionDir, "--tools", "read,task,zerodesign_checkpoint",
   "-e", join(root, "tests/fixtures/omp-provider.ts"), "-e", copied,
 ];
 let client;
@@ -225,7 +233,7 @@ function startClient(sessionFile) {
 try {
   client = startClient();
   const { commands } = await client.rpc("get_available_commands");
-  for (const name of ["ud", "ultradesign"]) {
+  for (const name of ["zd", "zerodesign"]) {
     assert(commands.some(command => command.name === name), `Missing ${name} in native command discovery`);
   }
   const main = () => received.filter(item => !item.child);
@@ -233,18 +241,18 @@ try {
   const goAhead = async (count, words = "Reads right to me, go ahead.") => {
     for (let index = 0; index < count; index++) await client.prompt(words);
   };
-  await client.prompt("/ud Build the fixture account screen");
-  assert.equal(main().at(-1).stage, "frame");
+  await client.prompt("/zd Build the fixture account screen");
+  assert.equal(main().at(-1).stage, "brief");
   assert.equal(main().at(-1).depth, "short");
-  assert.equal(main().at(-1).pending.gate.id, "frame");
+  assert.equal(main().at(-1).pending.gate.id, "brief");
   scenario = "followup";
   await client.prompt("Continue without a selection.");
   assert.deepEqual(attempts, ["complete", "invented-approval"], "Skip and invented-approval attempts were not both made");
-  assert.equal(main().at(-1).pending.gate.id, "frame");
+  assert.equal(main().at(-1).pending.gate.id, "brief");
   assert.equal(main().at(-1).decisions.length, 0, "A reply without a go-ahead must not approve the gate");
   assert.equal(main().at(-1).pending.exchanges.length, 2, "The gate should carry one open follow-up");
   assert.equal(main().at(-1).pending.exchanges[0].replies[0].text, "Continue without a selection.");
-  await client.prompt("/ud status", false);
+  await client.prompt("/zd status", false);
   const { sessionFile } = await client.rpc("get_state");
   assert.equal(typeof sessionFile, "string");
   await client.close();
@@ -252,50 +260,58 @@ try {
   scenario = "owner";
   client = startClient(sessionFile);
   const beforeResume = received.length;
-  await client.prompt("/ultradesign resume", false);
+  await client.prompt("/zerodesign resume", false);
   assert.equal(received.length, beforeResume, "Resume at an open gate should render it without calling the model");
   await goAhead(1);
-  assert.equal(main().at(-1).pending.gate.id, "structure");
+  assert.equal(main().at(-1).pending.gate.id, "page");
   assert.equal(main().at(-1).decisions[0].quote, "go ahead");
   assert.equal(main().at(-1).decisions[0].by, "owner-reply");
-  await goAhead(3);
-  assert.equal(main().at(-1).pending.gate.id, "system");
+  assert.equal(main().at(-1).pending.gate.id, "page");
   await client.prompt("Please revise: the pressed state is unclear.");
-  assert.equal(main().at(-1).pending.gate.id, "system");
-  assert.equal(main().at(-1).feedback.at(-1).id, "system");
-  await client.prompt("/ultradesign approve system the pressed state reads now");
-  assert.equal(main().at(-1).pending.gate.id, "slice");
-  await goAhead(1);
-  assert.equal(main().at(-1).pending.gate.id, "final");
-  await client.prompt("/ud real-user Two clinic directors completed the contact task on their phones.", false);
+  assert.equal(main().at(-1).pending.gate.id, "page");
+  assert.equal(main().at(-1).feedback.at(-1).id, "page");
+  await client.prompt("/zerodesign approve page the pressed state reads now");
+  assert.equal(main().at(-1).pending.gate.id, "polish");
+  await client.prompt("/zd real-user Two clinic directors completed the contact task on their phones.", false);
   await goAhead(1);
   assert.equal(main().at(-1).stage, "done");
-  assert.deepEqual(visited("owner"), ["frame", "structure", "references", "directions", "system", "slice", "review", "final", "done"]);
+  assert.deepEqual(visited("owner"), ["brief", "page", "polish", "done"]);
   assert(received.some(item => item.child && item.payload.model === "reference"));
   assert(received.some(item => item.child && item.payload.model === "judge"));
   assert(maximumParallelChildren >= 2, "Native task batch did not run independent children concurrently");
   for (const item of received.filter(item => item.child)) {
-    assert(!systemText(item.payload).includes("<omp-ultradesign-policy>"), "Parent workflow leaked into child routing");
+    assert(!systemText(item.payload).includes("<omp-zerodesign-policy>"), "Parent workflow leaked into child routing");
   }
   scenario = "plan";
-  await client.prompt("/ultradesign plan Plan the fixture dashboard");
-  await goAhead(4);
-  assert.deepEqual(visited("plan"), ["frame", "structure", "references", "directions", "system", "done"]);
+  await client.prompt("/zerodesign plan Plan the fixture dashboard");
+  await goAhead(3);
+  assert.deepEqual(visited("plan"), ["brief", "taste", "direction", "system", "done"]);
   scenario = "review";
-  await client.prompt("/ud review Audit the existing fixture without implementation");
-  assert.deepEqual(visited("review"), ["review", "done"]);
+  await client.prompt("/zd review Audit the existing fixture without implementation");
+  await goAhead(1);
+  assert.deepEqual(visited("review"), ["polish", "done"]);
   scenario = "inferred-review";
-  await client.prompt("/ud Tell me where the existing fixture falls short");
-  assert.deepEqual(visited("inferred-review"), ["frame", "review", "done"]);
-  scenario = "shared";
-  await client.prompt("/ultradesign --shared Build a system for two fixture projects");
-  await goAhead(10);
-  assert.deepEqual(visited("shared"),
-    ["frame", "structure", "references", "directions", "assets", "system", "motion", "map", "slice", "buildout", "review", "final", "sharing", "done"]);
-  await client.prompt("/ud off", false);
+  await client.prompt("/zd Tell me where the existing fixture falls short");
+  await goAhead(1);
+  assert.deepEqual(visited("inferred-review"), ["brief", "polish", "done"]);
+  scenario = "full";
+  await client.prompt("/zerodesign --full Build a system for two fixture projects");
+  await goAhead(1);
+  assert.equal(main().at(-1).pending.kind, "board");
+  await client.prompt("2");
+  assert.equal(main().at(-1).picks[0].quote, "2");
+  assert.equal(main().at(-1).picks[0].by, "owner-reply");
+  assert.equal(main().at(-1).pending.kind, "board");
+  await client.prompt("/zd pick 1 2");
+  assert.deepEqual(main().at(-1).picks[1].picks, ["1", "2"]);
+  assert.equal(main().at(-1).picks[1].by, "owner-command");
+  await goAhead(5);
+  assert.deepEqual(visited("full"),
+    ["brief", "taste", "direction", "system", "page", "polish", "done"]);
+  await client.prompt("/zd off", false);
   scenario = "off";
   await client.prompt("Return ordinary session output.");
-  assert(!systemText(received.at(-1).payload).includes("<omp-ultradesign-policy>"));
+  assert(!systemText(received.at(-1).payload).includes("<omp-zerodesign-policy>"));
   assert(!wireError, String(wireError));
 
   const before = (await readFile(hookLog, "utf8")).trim().split("\n").map(line => JSON.parse(line));
@@ -310,23 +326,23 @@ try {
   }
   assert(refreshed, "No mid-turn state refresh was observed");
   for (const item of main().filter(item => item.stage)) {
-    const expected = { references: "reference", system: "architect", review: "judge" }[item.stage] ?? (item.stage === "done" ? undefined : "builder");
+    const expected = { taste: "reference", system: "architect", polish: "judge" }[item.stage] ?? (item.stage === "done" ? undefined : "builder");
     if (expected) assert.equal(item.payload.model, expected, `Wrong native model route for ${item.stage}`);
-    assert(systemText(item.payload).includes(join(copied, "skills/ultradesign/SKILL.md")));
-    assert.equal((systemText(item.payload).match(/<omp-ultradesign-policy>/g) || []).length, 1);
+    assert(systemText(item.payload).includes(join(copied, "skills/zerodesign/SKILL.md")));
+    assert.equal((systemText(item.payload).match(/<omp-zerodesign-policy>/g) || []).length, 1);
   }
   const entries = (await readFile(sessionFile, "utf8")).trim().split("\n").map(line => JSON.parse(line));
-  const states = entries.filter(entry => entry.type === "custom" && entry.customType === "ultradesign:state").map(entry => entry.data);
-  assert(states.every(state => state.version === 3));
-  assert(states.some(state => state.pending?.gate?.id === "frame" && state.pending.exchanges[0].replies[0]?.source === "rpc" && !state.decisions.length));
+  const states = entries.filter(entry => entry.type === "custom" && entry.customType === "zerodesign:state").map(entry => entry.data);
+  assert(states.every(state => state.version === 4));
+  assert(states.some(state => state.pending?.gate?.id === "brief" && state.pending.exchanges[0].replies[0]?.source === "rpc" && !state.decisions.length));
   assert(!states.some(state => state.pending?.exchanges.some(exchange => exchange.replies.some(reply => reply.text.startsWith("/")))),
     "Slash commands must never be recorded as owner replies");
-  assert(states.some(state => state.decisions.some(decision => decision.id === "system" && decision.by === "owner-command" && decision.quote === "the pressed state reads now")));
+  assert(states.some(state => state.decisions.some(decision => decision.id === "page" && decision.by === "owner-command" && decision.quote === "the pressed state reads now")));
   assert(states.some(state => state.realUser[0]?.note.startsWith("Two clinic directors")));
-  assert(states.some(state => state.checkpoints.length === 8 && state.stage === "done" && state.depth === "short"));
-  assert(states.some(state => state.shared && state.depth === "full" && state.checkpoints.length === 13 && state.stage === "done"));
+  assert(states.some(state => state.checkpoints.length === 3 && state.stage === "done" && state.depth === "short"));
+  assert(states.some(state => state.depth === "full" && state.checkpoints.length === 6 && state.stage === "done"));
   assert.equal(states.at(-1).active, false);
-  console.log(`OMP installed-host checks passed: aliases, owner replies captured from input, quote-bound approval, rejected skip and invented approval, follow-up, revise, command approval, real-user row, depth, read-only modes, review baseline, sharing, model routes, native parallel task, targeted payload refresh. Evidence: ${temporary}`);
+  console.log(`OMP installed-host checks passed: aliases, owner replies captured from input, quote-bound approval, rejected skip and invented approval, follow-up, revise, command approval, real-user row, depth, read-only modes, review baseline, boards, model routes, native parallel task, targeted payload refresh. Evidence: ${temporary}`);
 } finally {
   if (client) await client.close();
   server.stop(true);

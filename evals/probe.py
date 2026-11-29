@@ -89,7 +89,7 @@ async def primary_action(page, task):
 async def run(url, task):
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(
-            headless=True, executable_path=os.environ.get("UD_CHROMIUM_PATH")
+            headless=True, executable_path=os.environ.get("ZD_CHROMIUM_PATH")
         )
         try:
             context = await browser.new_context(viewport={"width": 390, "height": 844})

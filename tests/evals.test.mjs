@@ -22,7 +22,7 @@ test("fixed corpus contains four self-contained tasks with frozen data and exist
   assert.match(tasks[3].brief, /07:30 Morning walk/);
   for (const task of tasks) {
     assert.match(briefFor(task), /self-contained index\.html/);
-    assert.doesNotMatch(briefFor(task).slice(task.brief.length), /reference|pattern studies|\/ud|rendered QA/i);
+    assert.doesNotMatch(briefFor(task).slice(task.brief.length), /reference|pattern studies|\/zd|rendered QA/i);
   }
   assert.deepEqual(Object.keys(criteria), ["hierarchy", "spacing_consistency", "visual_consistency", "responsive", "polish"]);
 });
@@ -46,21 +46,21 @@ test("CLI requires exact distinct models, a new output, and valid task/deadline"
 test("isolated environment only forwards selected-provider credentials and explicitly named extras", () => {
   const host = { PATH: "/bin", HOME: "/real", OPENAI_API_KEY: "one", INFERHUB_API_KEY: "two", EXTRA_KEY: "three",
     PI_CONFIG_FILES: "/host/config", PI_SESSION_FILE: "/host/session", OMP_PROFILE: "host", NODE_OPTIONS: "--require bad",
-    ULTRADESIGN_MODELS: '{"qa":"other/model"}', UD_CHROMIUM_PATH: "/chrome", UV_OFFLINE: "1", UV_CACHE_DIR: "/uv-cache", UV_PYTHON: "/python" };
+    ZERODESIGN_MODELS: '{"qa":"other/model"}', ZD_CHROMIUM_PATH: "/chrome", UV_OFFLINE: "1", UV_CACHE_DIR: "/uv-cache", UV_PYTHON: "/python" };
   const env = isolatedEnv(host, "/fresh", "/fresh/agent", "inferhub/exact", ["EXTRA_KEY"]);
   assert.equal(env.HOME, "/fresh");
   assert.equal(env.INFERHUB_API_KEY, "two");
   assert.equal(env.EXTRA_KEY, "three");
   assert.equal(env.OPENAI_API_KEY, undefined);
-  for (const key of ["PI_CONFIG_FILES", "PI_SESSION_FILE", "OMP_PROFILE", "NODE_OPTIONS", "ULTRADESIGN_MODELS", "UD_CHROMIUM_PATH", "UV_CACHE_DIR", "UV_PYTHON"]) assert.equal(env[key], undefined);
-  assert.equal(env.ULTRADESIGN_MODEL, "inferhub/exact");
-  assert.equal(env.ULTRADESIGN_THINKING_LEVEL, "high");
+  for (const key of ["PI_CONFIG_FILES", "PI_SESSION_FILE", "OMP_PROFILE", "NODE_OPTIONS", "ZERODESIGN_MODELS", "ZD_CHROMIUM_PATH", "UV_CACHE_DIR", "UV_PYTHON"]) assert.equal(env[key], undefined);
+  assert.equal(env.ZERODESIGN_MODEL, "inferhub/exact");
+  assert.equal(env.ZERODESIGN_THINKING_LEVEL, "high");
   const rendered = rendererEnv(host, env);
-  assert.equal(rendered.UD_CHROMIUM_PATH, "/chrome");
+  assert.equal(rendered.ZD_CHROMIUM_PATH, "/chrome");
   assert.equal(rendered.UV_OFFLINE, "1");
   assert.equal(rendered.UV_CACHE_DIR, "/uv-cache");
   assert.equal(rendered.UV_PYTHON, "/python");
-  for (const key of ["INFERHUB_API_KEY", "EXTRA_KEY", "PI_CODING_AGENT_DIR", "ULTRADESIGN_MODEL"]) assert.equal(rendered[key], undefined);
+  for (const key of ["INFERHUB_API_KEY", "EXTRA_KEY", "PI_CODING_AGENT_DIR", "ZERODESIGN_MODEL"]) assert.equal(rendered[key], undefined);
 });
 
 test("only treatment explicitly loads the extension; baseline cannot discover context, rules, or skills", () => {
@@ -69,7 +69,7 @@ test("only treatment explicitly loads the extension; baseline cannot discover co
   const toolsIndex = baseline.indexOf("--tools") + 1;
   assert.ok(toolsIndex > 0);
   assert.equal(baseline[toolsIndex], "read,write,edit");
-  assert.equal(treatment[toolsIndex], baseline[toolsIndex] + ",ultradesign_checkpoint,ud_eval_capture_reference,ud_eval_record_contract,ud_eval_render");
+  assert.equal(treatment[toolsIndex], baseline[toolsIndex] + ",zerodesign_checkpoint,zd_eval_capture_reference,zd_eval_record_contract,zd_eval_render");
   assert.deepEqual(treatment.slice(0, toolsIndex), baseline.slice(0, toolsIndex));
   assert.equal(treatment.filter(arg => arg === "-e").length, 2);
   assert.match(treatment[treatment.indexOf("--append-system-prompt") + 1], /study\.html/);
@@ -85,7 +85,7 @@ test("visual judge sees fixed anonymous labels and no runtime/scoring assumption
   assert.match(prompt, /A at 390px, A at 768px, A at 1440px, B at 390px/);
   assert.match(prompt, /do not score functional correctness/i);
   assert.match(prompt, /not supplied to this visual judge/);
-  assert.doesNotMatch(prompt, /builder\/exact|judge\/exact|\/tmp\/|baseline|treatment|ultradesign/i);
+  assert.doesNotMatch(prompt, /builder\/exact|judge\/exact|\/tmp\/|baseline|treatment|zerodesign/i);
 });
 
 test("judge response must contain exactly five visual criteria, integer scores, and evidence for both sides", () => {
@@ -152,7 +152,7 @@ test("RPC validates actual model and catches a changed main-session model", asyn
 });
 
 async function fixture(failure = "") {
-  const root = await mkdtemp(join(tmpdir(), "ud-runner-test-"));
+  const root = await mkdtemp(join(tmpdir(), "zd-runner-test-"));
   const omp = join(root, "omp.mjs"), uv = join(root, "uv.mjs"), audit = join(root, "audit.jsonl");
   await writeFile(omp, `#!/usr/bin/env node
 import {appendFileSync,mkdirSync,writeFileSync} from "node:fs";import{createInterface}from"node:readline";import{join}from"node:path";
@@ -161,8 +161,8 @@ const emit=value=>console.log(JSON.stringify(value));
 createInterface({input:process.stdin}).on("line",line=>{
  const c=JSON.parse(line);
  if(c.type==="get_state")return emit({type:"response",id:c.id,success:true,data:{model:{provider:model.split("/")[0],id:model.slice(model.indexOf("/")+1)}}});
- if(c.type==="get_available_commands")return emit({type:"response",id:c.id,success:true,data:{commands:args.includes("-e")?[{name:"ud"}]:[]}});
- appendFileSync(${JSON.stringify(audit)},JSON.stringify({args,model,judge,cwd:process.cwd(),home:process.env.HOME,prompt:c.message,images:c.images?.map(i=>Object.keys(i)),envKeys:Object.keys(process.env),thinking:process.env.ULTRADESIGN_THINKING_LEVEL})+"\\n");
+ if(c.type==="get_available_commands")return emit({type:"response",id:c.id,success:true,data:{commands:args.includes("-e")?[{name:"zd"}]:[]}});
+ appendFileSync(${JSON.stringify(audit)},JSON.stringify({args,model,judge,cwd:process.cwd(),home:process.env.HOME,prompt:c.message,images:c.images?.map(i=>Object.keys(i)),envKeys:Object.keys(process.env),thinking:process.env.ZERODESIGN_THINKING_LEVEL})+"\\n");
  if(${JSON.stringify(failure)}==="builder"&&!judge)return emit({type:"response",id:c.id,success:false,error:"secret-token-should-not-escape"});
  if(${JSON.stringify(failure)}==="quota"&&!judge){
   writeFileSync("index.html","<main>Authored before quota stop</main>");
@@ -171,9 +171,9 @@ createInterface({input:process.stdin}).on("line",line=>{
  if(${JSON.stringify(failure)}==="overloaded")return emit({type:"message_end",message:{role:"assistant",stopReason:"error",errorMessage:"529 overloaded; retry-after-ms: 0"}});
  const html="<!doctype html><html lang=en><title>Fixture</title><h1>Fixture</h1></html>";
  if(!judge&&!args.includes("--no-tools")&&${JSON.stringify(failure)}!=="unchanged")writeFileSync("index.html",html);
- if(process.env.UD_EVAL_EVIDENCE&&${JSON.stringify(failure)}!=="no-evidence"){
-  writeFileSync("ud-notes.md","Private design QA notes");
-  const out=process.env.UD_EVAL_EVIDENCE;
+ if(process.env.ZD_EVAL_EVIDENCE&&${JSON.stringify(failure)}!=="no-evidence"){
+  writeFileSync("zd-notes.md","Private design QA notes");
+  const out=process.env.ZD_EVAL_EVIDENCE;
   writeFileSync(join(out,"design-contract-before-ui.md"),"Written contract fixture");
   mkdirSync(join(out,"reference-1"));writeFileSync(join(out,"reference-1","pattern.md"),"Fixture pattern");
   for(const dir of ["study-1","route-2","route-3"]){mkdirSync(join(out,dir));for(const width of [390,768,1440])writeFileSync(join(out,dir,width+".png"),"fixture");}
@@ -206,7 +206,7 @@ test("runner integrates isolated fresh builders, anonymous fresh judge, and sepa
       assert.equal(b.thinking, "low");
     }
     assert.equal(judge.args[judge.args.indexOf("--thinking") + 1], "high");
-    assert.equal(builders.find(entry => entry.prompt.startsWith("/ud ")).prompt.slice(4), builders.find(entry => !entry.prompt.startsWith("/ud ")).prompt);
+    assert.equal(builders.find(entry => entry.prompt.startsWith("/zd ")).prompt.slice(4), builders.find(entry => !entry.prompt.startsWith("/zd ")).prompt);
     assert.equal(judge.images.length, 6);
     assert.ok(judge.images.every(keys => keys.sort().join() === "data,mimeType,type"));
     assert.doesNotMatch(judge.prompt, /\/tmp\/|baseline|treatment/);
@@ -240,13 +240,13 @@ test("all four tasks publish one blind pair each after their serial builders and
     assert.equal(new Set(calls.map(call => call.home)).size, 12);
     for (let i = 0; i < tasks.length; i++) {
       const [first, second, judge] = calls.slice(i * 3, i * 3 + 3);
-      const conditions = [first, second].map(call => call.prompt.startsWith("/ud ") ? "treatment" : "baseline");
+      const conditions = [first, second].map(call => call.prompt.startsWith("/zd ") ? "treatment" : "baseline");
       assert.deepEqual(conditions, manifest.tasks[i].executionOrder);
       assert.deepEqual([...conditions].sort(), ["baseline", "treatment"]);
       for (const [index, call] of [first, second].entries()) {
         const treated = conditions[index] === "treatment";
-        assert.equal(call.prompt, `${treated ? "/ud " : ""}${briefFor(tasks[i])}`);
-        assert.equal(call.envKeys.includes("UD_EVAL_EVIDENCE"), treated);
+        assert.equal(call.prompt, `${treated ? "/zd " : ""}${briefFor(tasks[i])}`);
+        assert.equal(call.envKeys.includes("ZD_EVAL_EVIDENCE"), treated);
       }
       assert.equal(judge.judge, true);
       assert.equal(judge.images.length, 6);
@@ -271,13 +271,13 @@ test("failed builder records its phase without stderr/secrets, publishes no repo
   } finally { await rm(data.root, { recursive: true, force: true }); }
 });
 
-test("historical HTML delivery provides the complete frozen workflow only to /ud", async () => {
+test("historical HTML delivery provides the complete frozen workflow only to /zd", async () => {
   const data = await fixture();
   try {
     await run({ ...data.options, "builder-output": "html" });
     const builders = (await readFile(data.audit, "utf8")).trim().split("\n").map(JSON.parse).filter(e => !e.judge);
-    const treatment = builders.find(e => e.prompt.startsWith("/ud "));
-    const baseline = builders.find(e => !e.prompt.startsWith("/ud "));
+    const treatment = builders.find(e => e.prompt.startsWith("/zd "));
+    const baseline = builders.find(e => !e.prompt.startsWith("/zd "));
     assert.ok(builders.every(e => e.args.includes("--no-tools")));
     assert.equal(treatment.prompt.slice(4), baseline.prompt);
     assert.match(baseline.prompt, /exactly one complete, self-contained HTML/);
@@ -299,11 +299,11 @@ test("dashboard pilot preserves its private render without invoking baseline or 
   try {
     const path = await run({ ...data.options, condition: "treatment" });
     assert.equal(path, join(data.options.out, "private", "dashboard", "treatment"));
-    assert.match(await readFile(join(path, "attempt-1", "ud-notes.md"), "utf8"), /Private design QA/);
+    assert.match(await readFile(join(path, "attempt-1", "zd-notes.md"), "utf8"), /Private design QA/);
     for (const width of widths) await access(join(path, `${width}.png`));
     const calls = (await readFile(data.audit, "utf8")).trim().split("\n").map(JSON.parse);
     assert.equal(calls.length, 1);
-    assert.match(calls[0].prompt, /^\/ud /);
+    assert.match(calls[0].prompt, /^\/zd /);
     assert.deepEqual(await readdir(join(data.options.out, "blind")), []);
   } finally { await rm(data.root, { recursive: true, force: true }); }
 });
@@ -335,7 +335,7 @@ test("subscription overload uses the provider interval, serial fresh attempts, a
     const calls = (await readFile(data.audit, "utf8")).trim().split("\n").map(JSON.parse);
     assert.equal(calls.length, 7);
     assert.equal(new Set(calls.map(call => call.home)).size, 7);
-    assert.ok(calls.every(call => call.prompt.startsWith("/ud ")));
+    assert.ok(calls.every(call => call.prompt.startsWith("/zd ")));
   } finally {
     for (const [name, value] of Object.entries(original)) {
       if (value === undefined) delete process.env[`OMP_AUTH_BROKER_${name}`];
@@ -361,7 +361,7 @@ test("an unchanged settings seed is not a finished build", async () => {
 });
 
 test("the recorded design contract precedes every authored screen file and preserves an untouched settings seed", async () => {
-  const root = await mkdtemp(join(tmpdir(), "ud-contract-test-"));
+  const root = await mkdtemp(join(tmpdir(), "zd-contract-test-"));
   const project = join(root, "project"), evidence = join(root, "evidence");
   const seed = tasks.find(task => task.id === "settings").seed;
   const name = join(project, "design-contract.md");
@@ -385,7 +385,7 @@ test("the recorded design contract precedes every authored screen file and prese
 });
 
 test("static server serves only fixture files, including when a fixture symlink escapes its root", async () => {
-  const root = await mkdtemp(join(tmpdir(), "ud-static-test-"));
+  const root = await mkdtemp(join(tmpdir(), "zd-static-test-"));
   let server;
   try {
     await mkdir(join(root, "fixture"));

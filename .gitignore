@@ -8,5 +8,5 @@ CLAUDE.local.md
 /eval-results/
 /.reference-board/
 .reference-board-cache/
-/.ultradesign/
+/.zerodesign/
 __pycache__/

@@ -1,0 +1,52 @@
+.zd-specimen, .zd-action, .zd-motion, .zd-imagery {
+  color: var(--color-text);
+  font-family: var(--type-body-font-family);
+  font-size: var(--type-body-font-size);
+  line-height: var(--type-body-line-height);
+}
+.zd-specimen { padding: var(--space-medium); background: var(--color-canvas); }
+.zd-action { max-width: 32rem; }
+.zd-button {
+  padding: var(--space-small) var(--space-medium);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: var(--color-action);
+  color: var(--color-on-action);
+  font: inherit;
+  cursor: pointer;
+  transition: opacity var(--motion-duration-quick) var(--motion-easing-productive-standard);
+}
+.zd-button:hover:not(:disabled), .zd-button[data-hovered="true"]:not(:disabled) { opacity: 0.85; }
+.zd-button:focus-visible { outline: medium solid var(--color-text); outline-offset: 0.2em; }
+.zd-button:disabled { opacity: 0.6; cursor: not-allowed; }
+.zd-action [role="alert"] { color: var(--color-error); }
+.zd-action [role="status"] { min-height: 1.5em; }
+.zd-swatch { display: inline-block; width: 3rem; height: 2rem; border: thin solid var(--color-muted); }
+.zd-token-table { max-width: 100%; overflow-x: auto; }
+.zd-token-table:focus-visible { outline: medium solid var(--color-action); outline-offset: 0.2em; }
+.zd-imagery { display: flex; flex-wrap: wrap; gap: var(--space-medium); }
+.zd-imagery figure { margin: 0; max-width: 100%; }
+.zd-image { display: block; max-width: 100%; }
+.zd-image-wide { width: 32rem; aspect-ratio: 16 / 9; }
+.zd-image-narrow { width: 12rem; aspect-ratio: 3 / 4; }
+.zd-image-sky { fill: var(--color-canvas); }
+.zd-image-subject { fill: var(--color-action); }
+.zd-image-hill { fill: var(--color-muted); }
+.zd-motion label { display: block; margin-bottom: var(--space-small); }
+.zd-motion-track { padding: var(--space-large); overflow: hidden; }
+.zd-motion-subject {
+  padding: var(--space-medium);
+  background: var(--color-action);
+  color: var(--color-on-action);
+  animation: zd-entrance var(--motion-duration-medium) var(--motion-easing-productive-entrance) both;
+}
+@keyframes zd-entrance {
+  from { transform: translateY(1rem); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+[data-reduced-motion="reduce"] .zd-motion-subject { animation: none; }
+[data-reduced-motion="reduce"] .zd-button { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .zd-motion-subject { animation: none; }
+  .zd-button { transition: none; }
+}

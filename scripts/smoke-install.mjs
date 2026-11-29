@@ -54,7 +54,7 @@ function exchange(binary, args, { cwd, env, initial, receive, timeout = 30000 })
 }
 
 function namesResult(names) {
-  const missing = ['ud', 'ultradesign'].filter((name) => !names.includes(name));
+  const missing = ['zd', 'zerodesign'].filter((name) => !names.includes(name));
   return missing.length
     ? { status: 'failed', reason: `Missing entries: ${missing.join(', ')}`, names }
     : { status: 'discovered', names };
@@ -64,10 +64,10 @@ async function probe(host, context, extra = []) {
   if (host === 'omp') {
     return exchange('omp', [
       '--mode', 'rpc', '--no-ui', '--no-session', '--no-lsp', '--no-title', '--offline',
-      '-e', ompProvider, '--model', 'ultradesign-local/builder', ...extra,
+      '-e', ompProvider, '--model', 'zerodesign-local/builder', ...extra,
     ], {
       ...context,
-      env: { ...context.env, ULTRADESIGN_TEST_URL: 'http://127.0.0.1:1/v1' },
+      env: { ...context.env, ZERODESIGN_TEST_URL: 'http://127.0.0.1:1/v1' },
       initial: [{ id: 'discovery', type: 'get_available_commands' }],
       receive: (frame) => frame.id === 'discovery' && frame.command === 'get_available_commands'
         ? namesResult((frame.data?.commands ?? []).map((command) => command.name))
@@ -77,7 +77,7 @@ async function probe(host, context, extra = []) {
   if (host === 'codex') {
     return exchange('codex', ['app-server', '--listen', 'stdio://'], {
       ...context,
-      initial: [{ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'ultradesign-smoke', version: '0.1.0' } } }],
+      initial: [{ jsonrpc: '2.0', id: 1, method: 'initialize', params: { clientInfo: { name: 'zerodesign-smoke', version: '0.1.0' } } }],
       receive: (frame, send) => {
         if (frame.id === 1 && frame.result) {
           send({ jsonrpc: '2.0', method: 'initialized' });
@@ -128,7 +128,7 @@ const selected = process.argv.slice(2);
 if (selected.some((host) => !hosts.includes(host))) {
   throw new Error(`Usage: node scripts/smoke-install.mjs [${hosts.join('|')}] ...`);
 }
-const temporary = await mkdtemp(path.join(tmpdir(), 'ultradesign-smoke-'));
+const temporary = await mkdtemp(path.join(tmpdir(), 'zerodesign-smoke-'));
 try {
   const reports = [];
   for (const host of selected.length ? selected : hosts) {
