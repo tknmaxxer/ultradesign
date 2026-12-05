@@ -17,7 +17,7 @@ The owner cannot say what he likes; he can point at it. This stage turns pointin
 
 2. **Same frame for all:** `taste-board` captures the first viewport at 1440 and 390 after fonts and animations settle, shuffles, and shows numbers only; `key.json` keeps the mapping. The owner reacts to the page, not the brand. Open the board yourself before showing it.
 3. **Run the [craft checklist](../references/craft.md) on the board itself**: drop captures that are broken, cookie-walled or mid-animation.
-4. **Board.** `zerodesign_checkpoint action:"board"`, options = the numbered captures, recommended = the one you expect him to like most (say why in one line). Question, in the owner's language: "마음에 드는 것 번호 3개, 싫은 것 번호 3개만 적어 주세요. 이유는 안 쓰셔도 됩니다." Resolve as `picked` with the liked IDs in `picks` and the disliked IDs and any words in the extraction.
+4. **Board.** Register all the numbered captures on the first `zerodesign_checkpoint action:"board"` together; this board accepts up to 20 options. Recommend the one you expect him to like most (say why in one line). Question, in the owner's language: "마음에 드는 것 번호 3개, 싫은 것 번호 3개만 적어 주세요. 이유는 안 쓰셔도 됩니다." Resolve as `picked` with the liked IDs in `picks` and the disliked IDs and any words in the extraction.
 
 ## 2 · Read the picks
 

@@ -19,10 +19,10 @@ node /path/to/zerodesign/scripts/adapters.mjs install omp --scope project
 `omp` 대신 `claude`, `codex`, `antigravity`, `opencode`, `cursor`, `gemini`를 쓸 수 있습니다. `--scope user`는 사용자 범위입니다. 한 OMP 세션에서만 쓰려면 `omp -e /path/to/zerodesign`.
 
 ```text
-/zd itsachar.com 회사 사이트를 디자인해줘. 카피는 src/copy에 있어.
+Zerodesign으로 itsachar.com 회사 사이트를 디자인해줘. 카피는 src/copy에 있어.
 ```
 
-Codex는 `$zd`/`$zerodesign`, 나머지는 `/zd`/`/zerodesign`. `계획만`은 브리프·취향·방향·시스템 제안까지, `리뷰`는 현재 사이트의 검토 결과만 냅니다. `--short`는 이미 승인된 디자인 레포 위에서 페이지만 만들 때 씁니다.
+OMP에서는 위처럼 말로 요청하면 시작합니다. 진행 중인 실행은 같은 세션에서 이어가고, `/zd resume`으로 대기 중인 질문이나 보드를 다시 볼 수 있습니다. 명령으로 새 실행을 열려면 `/zd <요청>`을 씁니다(Codex는 `$zd`). `계획만`은 브리프·취향·방향·시스템 제안까지, `리뷰`는 현재 사이트의 검토 결과만 냅니다. `--short`는 이미 승인된 디자인 레포 위에서 페이지만 만들 때 씁니다.
 
 ### 진행 순서
 
@@ -53,7 +53,7 @@ A workflow for an owner who is not a designer to get a site that looks made by a
 
 Install as above; use `/zd` or `/zerodesign` (`$zd` in Codex). Stages: **brief** (facts only) → **taste** (reference board, contrast pairs, `taste.md`) → **direction** (three rendered directions, one picked) → **system** (a per-project design repo: `DESIGN.md`, generated tokens, React components, Storybook with foundations, states and full pages, `llms.txt`, drift tests) → **page** (built only from the design repo, with motion) → **polish** (independent browser review and an unlabelled side-by-side with the picked references). `plan` stops at a written system proposal; `review` runs a read-only polish baseline; `--short` builds a page on an existing design repo.
 
-OMP: tool `zerodesign_checkpoint` (`status`, `scope`, `ask`, `board`, `gate`, `resolve`, `qa_round`, `complete`); owner commands `/zd pick <ids>`, `/zd approve <gate> [words]`, `/zd revise <gate> <feedback>`, `/zd real-user <note>`, `/zd resume`, `/zd status`, `/zd off`. Gates: `brief`, `taste`, `direction`, `system`, `page`, `polish`. Stage routing: `ZERODESIGN_MODEL`, `ZERODESIGN_THINKING_LEVEL`, `ZERODESIGN_MODELS='{"polish":{"model":"provider/judge","thinkingLevel":"high"}}'`. Without them the session's model is kept. Ultradesign sessions are not restored; start a new `/zd` run.
+OMP: a plain chat request to use Zerodesign starts the workflow through `zerodesign_checkpoint` (`status`, `start`, `scope`, `ask`, `board`, `gate`, `resolve`, `qa_round`, `complete`). Reopen the same session to continue; `/zd resume` shows the pending checkpoint. Owner commands: `/zd pick <ids>`, `/zd approve <gate> [words]`, `/zd revise <gate> <feedback>`, `/zd real-user <note>`, `/zd resume`, `/zd status`, `/zd off`. Gates: `brief`, `taste`, `direction`, `system`, `page`, `polish`. Stage routing: `ZERODESIGN_MODEL`, `ZERODESIGN_THINKING_LEVEL`, `ZERODESIGN_MODELS='{"polish":{"model":"provider/judge","thinkingLevel":"high"}}'`. Without them the session's model is kept. Ultradesign sessions are not restored; start a new run.
 
 ## Tools
 

@@ -43,9 +43,11 @@ let parallelSent = false;
 let childrenInFlight = 0;
 let maximumParallelChildren = 0;
 let wireError;
+const naturalRequest = "Zerodesign으로 이 포트폴리오 사이트를 처음부터 다시 디자인해 주세요.";
 const owned = /<omp-zerodesign-policy>[\s\S]*?<\/omp-zerodesign-policy>/g;
+const messageText = ({ content }) => typeof content === "string" ? content : content.map(block => block.text ?? "").join("\n");
 const systemText = payload => payload.messages.filter(message => ["system", "developer"].includes(message.role))
-  .map(message => typeof message.content === "string" ? message.content : message.content.map(block => block.text ?? "").join("\n")).join("\n");
+  .map(messageText).join("\n");
 const tool = args => ({ name: "zerodesign_checkpoint", arguments: args });
 const checkpoint = stage => tool({ action: "complete", stage, evidence: [`${stage}.json: scripted installed-host checkpoint evidence`] });
 const gate = id => tool({ action: "gate", gate: {
@@ -59,22 +61,28 @@ const between = (system, key, end) => JSON.parse(system.split(`${key}: `)[1].spl
 const server = Bun.serve({
   hostname: "127.0.0.1", port: 0,
   async fetch(request) {
+    // OMP probes provider capabilities with GET; the fixture only serves chat completions.
+    if (request.method === "GET") return new Response(null, { status: 404 });
     try {
-      assert(request.url.endsWith("/chat/completions"));
+      assert.equal(request.method, "POST");
+      assert.equal(new URL(request.url).pathname, "/v1/chat/completions");
       const payload = await request.json();
       const system = systemText(payload);
       const child = system.includes("role=sub;");
-      const stage = /Active stage: ([a-z]+)/.exec(system)?.[1];
-      const mode = /Mode: ([a-z]+)/.exec(system)?.[1];
-      const depth = /Depth: (not stated|full|short)/.exec(system)?.[1];
-      const pending = stage ? between(system, "Waiting for the owner", ". Owner approvals:") : null;
-      const decisions = stage ? between(system, "Owner approvals", ". Owner revisions:") : [];
-      const feedback = stage ? between(system, "Owner revisions", ". Interview answers:") : [];
-      const picks = stage ? between(system, "Owner picks", ".\nReview evidence:") : [];
-      const rounds = stage ? between(system, "Review evidence", ". Real-user validation") : [];
       const last = payload.messages.at(-1);
+      const policyStage = /Active stage: ([a-z]+)/.exec(system)?.[1];
+      // The first turn can drive the brief from the checkpoint response before a policy is injected on the next turn.
+      const opened = !policyStage && scenario === "full" && last?.role === "tool" ? JSON.parse(messageText(last)) : null;
+      const stage = policyStage ?? opened?.stage;
+      const mode = /Mode: ([a-z]+)/.exec(system)?.[1] ?? opened?.mode;
+      const depth = /Depth: (not stated|full|short)/.exec(system)?.[1] ?? opened?.depth ?? "not stated";
+      const pending = policyStage ? between(system, "Waiting for the owner", ". Owner approvals:") : opened?.pending ?? null;
+      const decisions = policyStage ? between(system, "Owner approvals", ". Owner revisions:") : opened?.decisions ?? [];
+      const feedback = policyStage ? between(system, "Owner revisions", ". Interview answers:") : opened?.feedback ?? [];
+      const picks = policyStage ? between(system, "Owner picks", ".\nReview evidence:") : opened?.picks ?? [];
+      const rounds = policyStage ? between(system, "Review evidence", ". Real-user validation") : opened?.qaRounds ?? [];
       const rejected = last?.role === "tool" && /Error|requires|needs|pending/.test(JSON.stringify(last.content));
-      received.push({ scenario, child, stage, mode, depth, pending, decisions, feedback, picks, payload });
+      received.push({ scenario, child, policyStage, stage, mode, depth, pending, decisions, feedback, picks, payload });
       let call;
       let text = `Observed ${scenario}, ${stage ?? "inactive"}.`;
       const replies = pending?.exchanges.at(-1).replies ?? [];
@@ -87,7 +95,7 @@ const server = Bun.serve({
       } else if (pending && replies.length) {
         const words = replies.map(reply => reply.text).join(" ");
         if (pending.kind === "board") {
-          call = tool({ action: "resolve", resolution: { outcome: "picked", picks: ["2"], quote: "2", extraction: "More breathing room." } });
+          call = tool({ action: "resolve", resolution: { outcome: "picked", picks: [words], quote: words, extraction: "Owner selected the reference." } });
         } else if (scenario === "followup" && attempts.length === 0) {
           attempts.push("complete");
           call = checkpoint(stage);
@@ -102,15 +110,20 @@ const server = Bun.serve({
           call = tool({ action: "resolve", resolution: { outcome: "follow_up", extraction: "No change and no go-ahead.",
             followUp: "Before we move on, is there a moment on this screen that still bothers you? Describe where." } });
         }
+      } else if (!stage && scenario === "full" && last?.role === "user" && messageText(last) === naturalRequest) {
+        call = tool({ action: "start" });
       } else if (stage && stage !== "done" && !pending) {
         if (mode === "implement" && stage === "brief" && depth === "not stated") {
           call = scenario === "inferred-review" ? tool({ action: "scope", mode: "review" })
             : scenario === "full" ? tool({ action: "scope", depth: "full" })
             : tool({ action: "scope", depth: "short" });
         } else if (scenario === "full" && stage === "taste" && picks.length < 2) {
+          const options = picks.length === 0
+            ? Array.from({ length: 20 }, (_, index) => ({ id: String(index + 1), label: `Reference ${index + 1}` }))
+            : [{ id: "1", label: "Dense" }, { id: "2", label: "Airy" }];
           call = tool({ action: "board", board: {
-            artifact: ["https://share.example/board.html"], options: [{ id: "1", label: "Dense" }, { id: "2", label: "Airy" }],
-            recommended: "2", question: "1) Dense 2) Airy: pick one.",
+            artifact: ["https://share.example/board.html"], options,
+            recommended: "2", question: "Which rendered option do you pick?",
           } });
         } else if (stage === "polish" && !rounds.length && scenario === "owner" && !parallelSent) {
           parallelSent = true;
@@ -294,12 +307,23 @@ try {
   await client.prompt("/zd Tell me where the existing fixture falls short");
   await goAhead(1);
   assert.deepEqual(visited("inferred-review"), ["brief", "polish", "done"]);
+  await client.prompt("/zd off", false);
+  scenario = "discussion";
+  await client.prompt("Zerodesign 스킬은 어떻게 작동하나요?");
+  assert.equal(main().at(-1).stage, undefined);
   scenario = "full";
-  await client.prompt("/zerodesign --full Build a system for two fixture projects");
+  await client.prompt(naturalRequest);
+  assert.equal(main().at(-1).pending?.gate?.id, "brief", "A chat request should reach the brief gate without /zd");
   await goAhead(1);
-  assert.equal(main().at(-1).pending.kind, "board");
-  await client.prompt("2");
-  assert.equal(main().at(-1).picks[0].quote, "2");
+  assert.equal(main().at(-1).pending?.board?.options.length, 20);
+  await client.close();
+  client = startClient(sessionFile);
+  const beforeBoardResume = received.length;
+  await client.prompt("/zd resume", false);
+  assert.equal(received.length, beforeBoardResume, "An open board should resume without asking the model");
+  await client.prompt("20");
+  assert.deepEqual(main().at(-1).picks[0].picks, ["20"]);
+  assert.equal(main().at(-1).picks[0].quote, "20");
   assert.equal(main().at(-1).picks[0].by, "owner-reply");
   assert.equal(main().at(-1).pending.kind, "board");
   await client.prompt("/zd pick 1 2");
@@ -307,7 +331,7 @@ try {
   assert.equal(main().at(-1).picks[1].by, "owner-command");
   await goAhead(5);
   assert.deepEqual(visited("full"),
-    ["brief", "taste", "direction", "system", "page", "polish", "done"]);
+    [undefined, "brief", "taste", "direction", "system", "page", "polish", "done"]);
   await client.prompt("/zd off", false);
   scenario = "off";
   await client.prompt("Return ordinary session output.");
@@ -325,7 +349,7 @@ try {
     if (systemText(before[index].payload) !== systemText(received[index].payload)) refreshed = true;
   }
   assert(refreshed, "No mid-turn state refresh was observed");
-  for (const item of main().filter(item => item.stage)) {
+  for (const item of main().filter(item => item.policyStage)) {
     const expected = { taste: "reference", system: "architect", polish: "judge" }[item.stage] ?? (item.stage === "done" ? undefined : "builder");
     if (expected) assert.equal(item.payload.model, expected, `Wrong native model route for ${item.stage}`);
     assert(systemText(item.payload).includes(join(copied, "skills/zerodesign/SKILL.md")));
@@ -341,8 +365,10 @@ try {
   assert(states.some(state => state.realUser[0]?.note.startsWith("Two clinic directors")));
   assert(states.some(state => state.checkpoints.length === 3 && state.stage === "done" && state.depth === "short"));
   assert(states.some(state => state.depth === "full" && state.checkpoints.length === 6 && state.stage === "done"));
+  assert(states.some(state => state.brief === naturalRequest && state.picks[0]?.picks.includes("20")),
+    "The original chat brief and its large-board pick should persist in the resumed run");
   assert.equal(states.at(-1).active, false);
-  console.log(`OMP installed-host checks passed: aliases, owner replies captured from input, quote-bound approval, rejected skip and invented approval, follow-up, revise, command approval, real-user row, depth, read-only modes, review baseline, boards, model routes, native parallel task, targeted payload refresh. Evidence: ${temporary}`);
+  console.log(`OMP installed-host checks passed: chat start, 20-option board across restart, aliases, owner replies, gate approval, follow-up, revise, read-only modes, model routes, native parallel task, and payload refresh. Evidence: ${temporary}`);
 } finally {
   if (client) await client.close();
   server.stop(true);

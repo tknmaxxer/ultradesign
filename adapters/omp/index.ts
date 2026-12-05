@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { Type } from "@sinclair/typebox";
 import { refreshPayload } from "./payload";
 import {
-  ask, captureReply, complete, gateIds, openGate, openBoard, ownerCommand, pendingSummary, policy, portablePolicy,
+  ask, boardOptionLimits, captureReply, complete, gateIds, openGate, openBoard, ownerCommand, pendingSummary, policy, portablePolicy,
   recordQaRound, resolve, restore, routeFor, scope, stages, start, stateType,
   type Board, type Gate, type QaRound, type Resolution, type Scope, type Stage, type State,
 } from "./workflow";
@@ -17,7 +17,7 @@ interface Context {
   sessionManager: { getBranch(): Array<{ type: string; customType?: string; data?: unknown }> };
   ui: { setStatus(key: string, text: string | undefined): void };
 }
-type Action = "status" | "scope" | "ask" | "board" | "gate" | "resolve" | "qa_round" | "complete";
+type Action = "status" | "start" | "scope" | "ask" | "board" | "gate" | "resolve" | "qa_round" | "complete";
 interface Params extends Scope {
   action: Action; stage?: Stage; evidence?: string[]; question?: { text: string }; gate?: Gate; board?: Board;
   resolution?: Resolution; qaRound?: QaRound;
@@ -45,6 +45,7 @@ export default function zerodesign(pi: Api): void {
   const skillRoot = fileURLToPath(new URL("../../skills/zerodesign/", import.meta.url));
   const portable = portablePolicy(readFileSync(new URL("../../skills/zerodesign/SKILL.md", import.meta.url), "utf8"));
   let state: State | undefined;
+  let ownerRequest: string | undefined;
   const status = (ctx: Context) => ctx.ui.setStatus("zerodesign", state?.active
     ? `ZD ${state.mode}: ${state.pending ? `waiting for owner (${state.pending.gate?.id ?? state.pending.kind})` : state.stage}` : undefined);
   const persist = (next: State, ctx: Context) => {
@@ -67,12 +68,15 @@ export default function zerodesign(pi: Api): void {
   for (const event of ["session_start", "session_switch", "session_branch", "session_tree", "session_compact"]) {
     pi.on(event, (_event, ctx) => {
       state = ctx.agent.kind === "main" ? restore(ctx.sessionManager.getBranch()) : undefined;
+      if (event !== "session_compact") ownerRequest = undefined;
       status(ctx);
     });
   }
+  pi.on("session_stop", () => { ownerRequest = undefined; });
   // The owner's own typed words are the only source of a reply; the model never writes one.
   pi.on("input", (event: { text: string; source: string }, ctx) => {
     if (ctx.agent.kind !== "main" || event.source === "extension" || event.text.trim().startsWith("/")) return;
+    ownerRequest = event.text;
     const next = captureReply(state, event.text, event.source, new Date().toISOString());
     if (next) persist(next, ctx);
   });
@@ -118,10 +122,10 @@ export default function zerodesign(pi: Api): void {
   pi.registerTool({
     name: "zerodesign_checkpoint",
     label: "Zerodesign checkpoint",
-    description: "Inspect the workflow, scope its mode and depth, ask the owner one open question, open a stage gate, resolve the owner's recorded reply, record a review round, or complete the current stage with evidence. Owner replies are recorded by the extension from the owner's own input.",
+    description: `Track a Zerodesign frontend design run. For an owner request to use Zerodesign through ordinary chat, read ${skillRoot}SKILL.md and call start before doing stage work. Do not start for questions about the skill or edits to the skill itself. Start uses the owner's current input as the brief and returns an existing unfinished run without replacing it. The extension also records owner replies; never supply them yourself.`,
     loadMode: "essential",
     parameters: Type.Object({
-      action: Type.Union(["status", "scope", "ask", "board", "gate", "resolve", "qa_round", "complete"].map(action => Type.Literal(action))),
+      action: Type.Union(["status", "start", "scope", "ask", "board", "gate", "resolve", "qa_round", "complete"].map(action => Type.Literal(action))),
       mode: Type.Optional(Type.Union([Type.Literal("plan"), Type.Literal("review"), Type.Literal("implement")])),
       depth: Type.Optional(Type.Union([Type.Literal("full"), Type.Literal("short")])),
       stage: Type.Optional(stageType),
@@ -129,7 +133,8 @@ export default function zerodesign(pi: Api): void {
       question: Type.Optional(Type.Object({ text }, { additionalProperties: false })),
       board: Type.Optional(Type.Object({
         artifact: Type.Array(text, { minItems: 1 }),
-        options: Type.Array(Type.Object({ id: text, label: text }, { additionalProperties: false }), { minItems: 2, maxItems: 9 }),
+        options: Type.Array(Type.Object({ id: text, label: text }, { additionalProperties: false }),
+          { minItems: boardOptionLimits.min, maxItems: boardOptionLimits.referenceMax }),
         recommended: text, question: text,
       }, { additionalProperties: false })),
       gate: Type.Optional(Type.Object({
@@ -156,7 +161,14 @@ export default function zerodesign(pi: Api): void {
     }, { additionalProperties: false }),
     async execute(_id, params, _signal, _update, ctx) {
       if (ctx.agent.kind !== "main") throw new Error("Only the main session may checkpoint its workflow.");
-      if (params.action !== "status") {
+      if (params.action === "start") {
+        if (!state?.active || state.stage === "done") {
+          if (!ownerRequest?.trim()) throw new Error("Start needs the owner's current chat request. Send one or use /zd <brief>.");
+          const next = start(ownerRequest);
+          await route(next, ctx);
+          persist(next, ctx);
+        }
+      } else if (params.action !== "status") {
         let next: State;
         switch (params.action) {
           case "scope": next = scope(state, { mode: params.mode, depth: params.depth }); break;

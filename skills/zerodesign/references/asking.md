@@ -15,7 +15,8 @@ One pending item at a time. End the turn after opening it.
 ## Boards
 
 - **Rendered options only.** Each option is a screenshot, a rendered page or a recording, numbered or lettered on the board. A text description of a design is not an option.
-- **2–9 options, same frame.** Same width, same crop, same content where it is our content. Hide brand names and URLs until after the pick when they would bias it.
+- **Same frame.** Same width, same crop, same content where it is our content. Hide brand names and URLs until after the pick when they would bias it.
+- **Board size.** The [first reference board](../prompts/02-taste.md) targets 12–20 options on one board; do not pad it with broken captures to reach 12. All later boards take 2–9 options.
 - **Recommend one.** Mark it and give one plain line why. He may ignore it.
 - **The question says how to answer**, in his language, and that reasons are optional: "줄마다 더 나은 쪽 하나씩 골라 주세요. 이유는 안 쓰셔도 됩니다."
 - **Resolve as `picked`** with the option IDs, a verbatim quote of his reply, and the extraction: the rule the pick supports and the board it came from. Record the row in `decisions.md`.

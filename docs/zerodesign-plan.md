@@ -38,9 +38,10 @@ Short depth (an existing design repo or a small screen): `brief → page → pol
 ## Owner interface
 
 - `/zd [plan|review|implement] [--full|--short] <brief>`, `/zd approve <gate> [words]`, `/zd revise <gate> <feedback>`, `/zd pick <ids…>`, `/zd real-user <note>`, `/zd resume`, `/zd status`, `/zd off`. `/zerodesign` is the long form.
-- Tool `zerodesign_checkpoint`: `status`, `scope`, `ask`, `board`, `gate`, `resolve`, `qa_round`, `complete`.
+- Tool `zerodesign_checkpoint`: `status`, `start`, `scope`, `ask`, `board`, `gate`, `resolve`, `qa_round`, `complete`.
+  - `start` — open a new run from the owner's ordinary chat request. It never replaces an unfinished run; `/zd <brief>` explicitly starts a new one.
   - `ask` — one fact question. Closed and menu shapes stay rejected here: facts are described.
-  - `board` — one pick: `{ artifact[], options: [{ id, label }], recommended, question }`, 2–9 rendered options. Resolves as `picked` with the owner's verbatim reply and the extracted option IDs, or `follow_up`.
+  - `board` — one pick: `{ artifact[], options: [{ id, label }], recommended, question }`. See [board size](../skills/zerodesign/references/asking.md#boards). Resolves as `picked` with the owner's verbatim reply and the extracted option IDs, or `follow_up`.
   - `gate` — show the artifact, a one-line reason, ≤5 things to look at, one question. Any words that say go ahead approve it; the quote is still verbatim.
 - State version 4; v3 states (Ultradesign) are not restored.
 

@@ -120,6 +120,23 @@ describe("OMP owner questions and gates", () => {
     expect(() => resolve(followed, { outcome: "follow_up", extraction: "More.", followUp: "1) Again?" })).toThrow("Three follow-ups");
   });
 
+  test("only the first taste board accepts up to 20 rendered options", () => {
+    const board = (size: number) => ({
+      artifact: ["board.html"],
+      options: Array.from({ length: size }, (_, index) => ({ id: String(index + 1), label: `Render ${index + 1}` })),
+      recommended: "1", question: "Which render do you prefer?",
+    });
+    const taste = framed();
+    expect(openBoard(taste, board(12)).pending?.board?.options).toHaveLength(12);
+    const first = openBoard(taste, board(20));
+    expect(first.pending?.board?.options).toHaveLength(20);
+    expect(() => openBoard(taste, board(21))).toThrow("2–20");
+    const contrast = ownerCommand(first, "pick 20");
+    expect(openBoard(contrast, board(9)).pending?.board?.options).toHaveLength(9);
+    expect(() => openBoard(contrast, board(10))).toThrow("2–9");
+    expect(() => openBoard(pass(taste), board(10))).toThrow("2–9");
+  });
+
   test("questions must be open: no yes/no and no menus", () => {
     for (const closed of ["Is this OK?", "Do you like the banner?", "Should we use red?", "이 배너 괜찮나요?", "이대로 갈까요?", "색이 맞나요?",
       "Which do you prefer: 1) dark 2) light", "Pick one of the three", "어느 쪽이 좋은지 하나를 고르세요", "A안과 B안 중 1번이 좋은가요, 2번이 좋은가요"]) {

@@ -34,7 +34,7 @@ Depth is stated by the skill during brief, not asked. **Full** for a brand, comp
 
 Read [asking the owner](references/asking.md) before the first question. In short:
 
-- **Boards for taste.** Every taste decision is a numbered board of rendered options (2–9), each a screenshot, a rendered page or a recording, never a text description. You mark one as recommended and say why in one line. The owner answers with numbers or words, whatever he likes.
+- **Boards for taste.** Every taste decision is a numbered board of rendered options, each a screenshot, a rendered page or a recording, never a text description. Follow the [size and framing rules](references/asking.md#boards). Mark one as recommended and say why in one line. The owner answers with numbers or words.
 - **Contrast pairs for "별로".** A dislike with no reason is a complete answer. Find the cause by rendering pairs that differ in one thing (type, size contrast, density, alignment, image role, colour temperature, motion), each on our real content. Two to four pairs usually isolate it.
 - **Open questions for facts only.** Who visits, what they must do, what is true about the business. One at a time.
 - **Gates show the work.** The artifact, one line on why it fits the brief, up to five things to look at, one question. Any words that say go ahead approve it.
@@ -54,15 +54,16 @@ Every project gets its own design repo, `<project>-design`, next to the site rep
 
 ## OMP checkpoint
 
-Use `zerodesign_checkpoint`:
+Use `zerodesign_checkpoint` when the OMP extension is available. "Redesign my portfolio using Zerodesign" starts a run; "How does Zerodesign work?" and requests to edit this skill do not.
 
+- `start` opens a run from the owner's current chat request before the first stage action. Call it when the owner asks to use Zerodesign on a design task and no unfinished run exists. It uses the same workflow as `/zd`. If a run is already open, continue from its recorded stage and pending item; do not start over.
 - `status` reads state. `scope` sets `mode` before the first checkpoint and `depth` during brief.
 - `ask` puts one fact question; nothing else may be pending. Closed and menu-shaped questions are rejected here.
 - `board` opens one pick: `{ artifact, options: [{id, label}], recommended, question }`. Then end the turn.
 - `gate` opens the current stage's gate: `{ id, artifact, reason, lookAt, question }`. Then end the turn.
 - The extension captures the owner's typed reply. `resolve` then records: a question as `answered` or `follow_up`; a board as `picked` with `picks` (option IDs), a verbatim `quote` and the `extraction` (the rule the pick supports); a gate as `approved` with a verbatim `quote`, `revise` with the extraction as element → user effect → expected state, or `follow_up`.
 - `qa_round` records each review round in polish; `complete` closes a stage with evidence after its gate is approved.
-- Owner commands: `/zd approve <gate> [words]`, `/zd revise <gate> <feedback>`, `/zd pick <ids…>`, `/zd real-user <note>`, `/zd resume`, `/zd status`, `/zd off`. Start with `/zd [plan|review|implement] [--short] <brief>`; `/zerodesign` is the long form.
+- Owner commands: `/zd [plan|review|implement] [--short] <brief>` explicitly starts a new run; `/zd approve <gate> [words]`, `/zd revise <gate> <feedback>`, `/zd pick <ids…>`, `/zd real-user <note>`, `/zd resume`, `/zd status`, `/zd off`. `/zerodesign` is the long form. To resume, reopen the same session; `/zd resume` shows an unanswered checkpoint without treating it as approved.
 
 **Other hosts:** keep `progress.md` in the run folder (current stage, pending board or gate, completed evidence, the owner's exact words) and read it on resume. Keep the brief, picks, gate log and evidence ledger in `decisions.md` ([template](assets/templates/decisions.md)).
 

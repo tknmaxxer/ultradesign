@@ -8,6 +8,7 @@ export type Depth = "full" | "short";
 const shortCore: readonly Stage[] = ["brief", "page", "polish"];
 const planSequence: readonly Stage[] = ["brief", "taste", "direction", "system"];
 export const gateIds = stages;
+export const boardOptionLimits = { min: 2, regularMax: 9, referenceMax: 20 } as const;
 export type GateId = typeof gateIds[number];
 const prompts: Record<Stage, string> = {
   brief: "01-brief.md", taste: "02-taste.md", direction: "03-direction.md",
@@ -162,12 +163,15 @@ export function ask(state: State | undefined, question: { text?: unknown } | und
 export function openBoard(state: State | undefined, board: Board | undefined): State {
   unfinished(state);
   if (state.pending) throw new Error(`Owner reply pending for the open ${state.pending.kind}.`);
+  const { min, regularMax, referenceMax } = boardOptionLimits;
+  const firstTasteBoard = state.stage === "taste" && !state.picks.some(pick => pick.stage === "taste");
+  const max = firstTasteBoard ? referenceMax : regularMax;
   if (!board || !evidenceList(board.artifact) || !Array.isArray(board.options)
-    || board.options.length < 2 || board.options.length > 9
+    || board.options.length < min || board.options.length > max
     || board.options.some(option => !option || !nonblank(option.id) || option.id !== option.id.trim() || !nonblank(option.label))
     || new Set(board.options.map(option => option.id)).size !== board.options.length
     || !board.options.some(option => option.id === board.recommended) || !nonblank(board.question)) {
-    throw new Error("A board needs artifacts, 2–9 distinct option IDs and labels, a recommended option ID, and a question.");
+    throw new Error(`A board needs artifacts, ${min}–${max} distinct option IDs and labels, a recommended option ID, and a question.`);
   }
   return { ...state, pending: { kind: "board", stage: state.stage as Stage, board,
     exchanges: [{ question: board.question.trim(), replies: [] }] } };
