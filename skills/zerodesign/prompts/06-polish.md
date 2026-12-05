@@ -15,7 +15,14 @@ In standalone review, inspect the running site and its source even without a des
 
    `text-only-lint` is for sites; an app runs `hierarchy-check --hierarchy composition.json --screen <id>` per screen instead. Plus the design repo's tests. Findings as element → visitor effect → expected state, with reproduction, device and input.
 3. **Fix and replay (rounds 1–3).** The builder fixes confirmed findings at their source (page, component, or `DESIGN.md` and regenerate). Replay the same scenarios. Stop when agreed findings are resolved, a finding survives two rounds, or three rounds have run. Record each round with `zerodesign_checkpoint action:"qa_round"`.
-4. **Side-by-side.** Render the shipped page's first screen and one key section at 1440 and 390 next to the owner's liked references at the same crop, without labels, in shuffled order. If you would not bet that a stranger picks ours as the work of a skilled studio, go back to step 3 with the gap written as findings.
+4. **Side-by-side.** Render the shipped page's first screen and one key section (an app: the first screen and the key flow's main screen) at 1440 and 390 next to the owner's liked references at the same crop, without labels, in shuffled order:
+
+   ```sh
+   uv run --script scripts/taste-board --items <run>/review/sbs-items.json --widths 1440,390 \
+     --shuffle <seed> --number --stage 다듬기 --title "나란히 보기" --out <run>/review/sbs
+   ```
+
+   Our screens and URL references are `{"id", "url"}` entries. A reference that exists only as an image (store screenshot, launch post, docs) is `{"id", "image", "frame": 390, "crop": [x, y, w, h]}`: the crop is the screen content inside the device bezel and below the status bar, never the marketing background, so both sides show the same thing at the same width. Open the board and check every crop before using it. `key.json` says which numbers are ours. Then run `originality-check` against each liked reference: a URL as is, an image as its board shot (`--reference <run>/review/sbs/shots/<n>-390.png --width 390`). If you would not bet that a stranger picks ours as the work of a skilled studio, go back to step 3 with the gap written as findings.
 5. **Evidence ledger** in `decisions.md`: agent task success, automated checks, owner approvals (quotes), real-user validation (only the owner fills it, with `/zd real-user <note>`; empty is stated as empty). **Completion checklist**: the criteria in [SKILL.md](../SKILL.md#completion-criteria) as met / not met / not done with evidence.
 6. **Gate `polish`.** The side-by-side board, the 390 and 1440 renders, a recording of the page in use, the checklist.
    - Reason: what the evidence shows and what it does not.

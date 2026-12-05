@@ -79,6 +79,8 @@ scripts/screen-map composition.json --out map/index.html   # app maps (page prod
 scripts/hierarchy-check --url 'http://127.0.0.1:5173/inbox?state=empty' --hierarchy composition.json --screen inbox --width 390 --out qa/inbox-empty
 scripts/text-only-lint --url http://127.0.0.1:4321/ --map composition.json --widths 390,1440 --out qa/text-only
 scripts/originality-check --url http://127.0.0.1:4321/ --reference https://example.org/ --width 1440 --out qa/originality
+scripts/taste-board --items sbs-items.json --widths 1440,390 --shuffle 3 --number --stage 다듬기 --out review/sbs   # image refs: {"id","image","frame":390,"crop":[x,y,w,h]}
+scripts/originality-check --url http://127.0.0.1:5173/ --reference review/sbs/shots/2-390.png --width 390 --out qa/originality-image
 ```
 
 The Storybook template (`skills/zerodesign/assets/templates/storybook`) is the system stage's review surface. A2UI (`a2ui-validate`, `hierarchy-check`) remains for product screens. `animatic` and `scene-qa` need Playwright Chromium; `animatic` also needs `ffmpeg`. With the owner's permission, `reference-board --cdp http://127.0.0.1:9222` uses his logged-in Chrome; access stops are recorded, not bypassed. Keep boards and captures private.

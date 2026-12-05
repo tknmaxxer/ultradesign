@@ -10,6 +10,16 @@ from urllib.parse import urlsplit
 
 FLAGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader"]
 
+# Wait (bounded by the argument in ms) for fonts and finite animations; returns how many still run.
+SETTLE = """async (limit) => {
+  await document.fonts.ready;
+  const end = performance.now() + limit;
+  const busy = () => document.getAnimations().filter(a => a.playState === "running"
+    && a.effect && a.effect.getComputedTiming().iterations !== Infinity).length;
+  while (busy() && performance.now() < end) await new Promise(r => requestAnimationFrame(r));
+  return busy();
+}"""
+
 
 def positive(value):
     number = float(value)

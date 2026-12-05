@@ -1,25 +1,35 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["playwright==1.65.1"]
+# dependencies = ["playwright==1.65.1", "numpy==2.3.5", "pillow==12.0.0"]
 # ///
-"""Flag near-copy block structure; never compare pixels, text, or colours.
+"""Flag near-copy block structure; never compare pixel values, text, or colours.
 
-Input: --url, repeated --reference, --width (1440), --threshold (0.85), --out.
+Input: --url, repeated --reference (a URL, or a PNG/JPEG/WebP screenshot
+already cropped to the app or page content, e.g. a side-by-side board shot),
+--width (1440), --threshold (0.85), --out.
 Output: originality.json and index.html with local side-by-side screenshots.
-Method: visible semantic blocks (sections, articles, headers, footers, nav,
-aside, headings, media, explicit data-zd-block) of at least 0.5% viewport area.
-If absent, use direct main/body children. Remove duplicate rectangles.
-Greedily match rectangle pairs by descending intersection-over-union at the
-same CSS width and document coordinates. Score = sum of matched IoUs divided
-by the larger block count, penalizing unmatched blocks. Flag score > threshold.
+Method (URL reference): visible semantic blocks (sections, articles, headers,
+footers, nav, aside, headings, media, explicit data-zd-block) of at least 0.5%
+viewport area. If absent, use direct main/body children. Remove duplicates.
+Method (image reference): the reference is scaled to --width and the render is
+captured at the same width and height; on both, block rectangles come from
+the same XY cut of their edge maps (splitting on gaps of at least 10 px and
+peeling bordered boxes such as cards or a device bezel), at least 0.5% of the
+frame. Both sides always use the same method.
+Score: greedily match rectangle pairs by descending intersection-over-union at
+the same CSS width and coordinates; sum of matched IoUs divided by the larger
+block count, penalizing unmatched blocks. Flag score > threshold.
 Limits: a heuristic for owner review, not proof of plagiarism or originality;
-shared conventions may flag, different DOM grouping may miss a similar layout.
+shared conventions may flag, different DOM grouping or a loose image crop may
+miss a similar layout. Image blocks follow visible edges, so faint surfaces
+and photos merge or split differently from the DOM.
 Exit: 0 no flags, 1 similarity flagged, 2 usage/load error or no measurable blocks.
 """
 
 import html
-from visual_tools import FLAGS, context, load, parser, report, run
+from pathlib import Path
+from visual_tools import FLAGS, SETTLE, context, load, parser, report, run, validate_url
 
 PROBE = """() => {
     let els = [...document.querySelectorAll('section,article,header,footer,nav,aside,h1,h2,img,video,canvas,svg,[data-zd-block]')];
@@ -38,6 +48,11 @@ PROBE = """() => {
     return blocks.length ? blocks : measure([...(document.querySelector('main') || document.body).children]);
 }"""
 
+IMAGES = {".png", ".jpg", ".jpeg", ".webp"}
+EDGE = 24   # channel step that counts as an edge
+GAP = 10    # CSS px of empty space that separates blocks
+PEEL = 16   # CSS px of border stripped from a box that does not split
+
 
 def similarity(a, b):
     pairs = []
@@ -55,46 +70,143 @@ def similarity(a, b):
     return total / max(len(a), len(b))
 
 
+def runs(line, gap):
+    """Spans of set entries in a 1-D mask, merged across holes up to gap."""
+    import numpy as np
+    index = np.flatnonzero(line)
+    if index.size == 0:
+        return []
+    spans, start = [], index[0]
+    for a, b in zip(index[:-1], index[1:]):
+        if b - a > gap:
+            spans.append((start, a + 1))
+            start = b
+    return spans + [(start, index[-1] + 1)]
+
+
+def cut(mask, box, out, axis=0):
+    x0, y0, x1, y1 = box
+    region = mask[y0:y1, x0:x1]
+    rows, cols = runs(region.any(1), 0), runs(region.any(0), 0)
+    if not rows:
+        return
+    y0, y1, x0, x1 = y0 + rows[0][0], y0 + rows[-1][1], x0 + cols[0][0], x0 + cols[-1][1]
+    out.append([int(x0), int(y0), int(x1), int(y1)])
+    region = mask[y0:y1, x0:x1]
+    for along in (axis, 1 - axis):
+        spans = runs(region.any(1) if along == 0 else region.any(0), GAP)
+        if len(spans) > 1:
+            for a, b in spans:
+                cut(mask, (x0, y0 + a, x1, y0 + b) if along == 0 else (x0 + a, y0, x0 + b, y1), out, 1 - along)
+            return
+    for inset in range(1, min(PEEL, (x1 - x0) // 4, (y1 - y0) // 4)):
+        inner = mask[y0 + inset:y1 - inset, x0 + inset:x1 - inset]
+        if any(len(runs(inner.any(k), GAP)) > 1 for k in (0, 1)):
+            cut(mask, (x0 + inset, y0 + inset, x1 - inset, y1 - inset), out, axis)
+            return
+
+
+def pixel_blocks(image):
+    import numpy as np
+    pixels = np.asarray(image.convert("RGB"), dtype=np.int16)
+    edges = np.zeros(pixels.shape[:2], bool)
+    edges[:, :-1] |= np.abs(np.diff(pixels, axis=1)).max(2) > EDGE
+    edges[:-1, :] |= np.abs(np.diff(pixels, axis=0)).max(2) > EDGE
+    found = []
+    cut(edges, (0, 0, edges.shape[1], edges.shape[0]), found)
+    floor, seen, blocks = image.width * image.height * .005, set(), []
+    for b in found:
+        if (b[2] - b[0]) * (b[3] - b[1]) >= floor and tuple(b) not in seen:
+            seen.add(tuple(b))
+            blocks.append(b)
+    return blocks
+
+
+def scaled(path, width):
+    from PIL import Image, UnidentifiedImageError
+    try:
+        with Image.open(path) as source:
+            image = source.convert("RGB")
+    except (OSError, UnidentifiedImageError) as error:
+        raise ValueError(f"cannot read reference image {path}: {error}") from None
+    return image.resize((width, max(1, round(image.height * width / image.width))), Image.LANCZOS)
+
+
 def main():
     p = parser(__doc__)
-    p.add_argument("--reference", action="append", required=True)
+    p.add_argument("--reference", action="append", required=True,
+                   help="URL, or a screenshot cropped to the content (PNG, JPEG, WebP)")
     p.add_argument("--width", type=int, default=1440)
     p.add_argument("--threshold", type=float, default=0.85)
+    p.add_argument("--settle", type=float, default=4000, help="max ms to wait for finite entrance animations")
     args = p.parse_args()
     if args.width <= 0 or not 0 <= args.threshold <= 1:
         p.error("width must be positive; threshold must be between 0 and 1")
+    images = [ref for ref in args.reference if Path(ref).suffix.lower() in IMAGES and Path(ref).is_file()]
+    for ref in args.reference:
+        if ref not in images:
+            validate_url(ref)
     args.out.mkdir(parents=True, exist_ok=True)
+    from PIL import Image
     from playwright.sync_api import sync_playwright
-    captures = []
     source = args.url
+    render = {"url": source}
+    results = []
     with sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=args.chromium_path, args=FLAGS)
-        for i, url in enumerate([source, *args.reference]):
+        ctx = context(browser, args, args.width)
+        page, errors = load(ctx, args)
+        render.update(errors, unsettledAnimations=page.evaluate(SETTLE, args.settle))
+        if len(images) < len(args.reference):
+            render["blocks"] = page.evaluate(PROBE)
+            if not render["blocks"]:
+                raise ValueError(f"No measurable major blocks: {source}")
+            render["screenshot"] = "page-0.png"
+            page.screenshot(path=args.out / "page-0.png", full_page=True)
+        for i, ref in enumerate(args.reference, 1):
+            if ref not in images:
+                continue
+            reference = scaled(ref, args.width)
+            page.set_viewport_size({"width": args.width, "height": reference.height})
+            page.screenshot(path=args.out / f"render-{i}.png")
+            with Image.open(args.out / f"render-{i}.png") as shot:
+                ours = pixel_blocks(shot)
+            theirs = pixel_blocks(reference)
+            if not ours or not theirs:
+                raise ValueError(f"No measurable blocks in {'the render' if not ours else ref} at {args.width}px")
+            reference.save(args.out / f"page-{i}.png")
+            score = similarity(ours, theirs)
+            results.append({"image": ref, "method": "pixels", "height": reference.height, "renderBlocks": ours,
+                            "renderScreenshot": f"render-{i}.png", "blocks": theirs, "screenshot": f"page-{i}.png",
+                            "similarity": score, "pass": score <= args.threshold, "index": i})
+        ctx.close()
+        for i, url in enumerate(args.reference, 1):
+            if url in images:
+                continue
             args.url = url
             ctx = context(browser, args, args.width)
             page, errors = load(ctx, args)
+            errors["unsettledAnimations"] = page.evaluate(SETTLE, args.settle)
             blocks = page.evaluate(PROBE)
             if not blocks:
                 raise ValueError(f"No measurable major blocks: {url}")
-            image = f"page-{i}.png"
-            page.screenshot(path=args.out / image, full_page=True)
-            captures.append({"url": url, "blocks": blocks, "screenshot": image, **errors})
+            page.screenshot(path=args.out / f"page-{i}.png", full_page=True)
+            score = similarity(render["blocks"], blocks)
+            results.append({"url": url, "method": "dom", "blocks": blocks, "screenshot": f"page-{i}.png", **errors,
+                            "similarity": score, "pass": score <= args.threshold, "index": i})
             ctx.close()
         browser.close()
-    results = []
-    boards = []
-    for reference in captures[1:]:
-        score = similarity(captures[0]["blocks"], reference["blocks"])
-        results.append({**reference, "similarity": score, "pass": score <= args.threshold})
-        boards.append(f'<section><h2>{html.escape(reference["url"])}: {score:.3f}</h2>'
-                      f'<div><img alt="Render" src="page-0.png"><img alt="Reference" src="{reference["screenshot"]}"></div></section>')
+    results.sort(key=lambda r: r.pop("index"))
+    boards = [f'<section><h2>{html.escape(r.get("url") or r["image"])} ({r["method"]}): {r["similarity"]:.3f}</h2>'
+              f'<div><img alt="Render" src="{r.get("renderScreenshot", "page-0.png")}">'
+              f'<img alt="Reference" src="{r["screenshot"]}"></div></section>' for r in results]
     (args.out / "index.html").write_text('<!doctype html><html lang="en"><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width"><title>Originality review</title>'
         '<style>body{font:16px system-ui;margin:24px}section div{display:flex;gap:16px;align-items:start}img{width:49%}</style>'
         '<h1>Block structure review</h1><p>Similarity is a lab heuristic, not a plagiarism verdict.</p>'
         + "".join(boards) + "</html>", encoding="utf-8")
     return report(args.out, "originality.json", {"width": args.width, "threshold": args.threshold,
-                  "render": captures[0], "references": results, "pass": all(r["pass"] for r in results)})
+                  "render": render, "references": results, "pass": all(r["pass"] for r in results)})
 
 
 if __name__ == "__main__":

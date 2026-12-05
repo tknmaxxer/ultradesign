@@ -1,15 +1,24 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["playwright==1.65.1", "fonttools[woff]==4.66.0"]
+# dependencies = ["playwright==1.65.1", "fonttools[woff]==4.66.0", "pillow==12.0.0"]
 # ///
 """Capture pages in the same frame and build a numbered, unlabelled pick board.
 
 Each item is captured at its first viewport (or the whole page with --full-page) per width (default 1440 and 390),
 after load, fonts and finite animations settle (bounded by --timeout). The
 board shows only the item IDs; key.json maps IDs to URLs and notes for the
-agent. Use it for the taste reference board and for contrast pairs of our own
-renders (`--item 1a http://127.0.0.1:4321/pair-1a.html`).
+agent. Use it for the taste reference board, for contrast pairs of our own
+renders (`--item 1a http://127.0.0.1:4321/pair-1a.html`) and for the
+side-by-side of our screens with the owner's picked references.
+
+An --items entry may be a screenshot instead of a URL: {"id", "image", "frame",
+"crop"?, "note"?}. "crop" [x, y, w, h] in image pixels cuts out the screen
+content (inside any device bezel, below the status bar); "frame" is the CSS
+width that screen stands for and must be one of --widths. The crop is scaled to
+that width and cut to the same first-viewport height as a capture; its card
+shows that width only. The shot is the reference that originality-check takes
+as an image.
 
 Exit: 0 all captured, 1 some captures failed (board still written), 2 usage error.
 """
@@ -23,16 +32,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 from board_canvas import board_identity, card, render_board, screen
-
-SETTLE = """async (limit) => {
-  await document.fonts.ready;
-  const end = performance.now() + limit;
-  const busy = () => document.getAnimations().filter(a => a.playState === "running"
-    && a.effect && a.effect.getComputedTiming().iterations !== Infinity).length;
-  while (busy() && performance.now() < end) await new Promise(r => requestAnimationFrame(r));
-  return busy();
-}"""
-
+from visual_tools import SETTLE
 
 LOAD_ALL = """async (limit) => {
   const end = performance.now() + limit;
@@ -54,6 +54,7 @@ def parse_args(argv):
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--title", default="Board")
     p.add_argument("--question", default="", help="the question shown above the board")
+    p.add_argument("--stage", default="취향", help="stage label on the board (e.g. 다듬기 for the polish side-by-side)")
     p.add_argument("--widths", default="1440,390")
     p.add_argument("--shuffle", type=int, metavar="SEED", help="shuffle order with this seed (reference boards)")
     p.add_argument("--number", action="store_true", help="replace IDs with 1..N in board order (key.json keeps the mapping)")
@@ -69,14 +70,14 @@ def parse_args(argv):
             p.error("--item needs ID and URL")
         items.append({"id": entry[0], "url": entry[1], "note": " ".join(entry[2:])})
     if args.items:
-        items += json.loads(args.items.read_text())
+        for item in json.loads(args.items.read_text()):
+            if "image" in item:
+                item["image"] = str(args.items.parent / item["image"])  # relative to the items file
+            items.append(item)
     if len(items) < 2:
         p.error("a board needs at least two items")
     if args.ratings and (not args.number or len(items) > 20 or (args.out / "ratings.json").exists()):
         p.error("--ratings needs --number, 2–20 items and an output folder without a saved submission")
-    for item in items:
-        if urlsplit(item["url"]).scheme not in {"http", "https", "file"}:
-            p.error(f"{item['id']}: URL must be http, https or file")
     ids = [item["id"] for item in items]
     if len(set(ids)) != len(ids):
         p.error("item IDs must be unique")
@@ -84,7 +85,44 @@ def parse_args(argv):
         args.widths = [int(w) for w in args.widths.split(",") if int(w) > 0]
     except ValueError:
         p.error("--widths is a comma-separated list of positive integers")
+    for item in items:
+        if "image" in item:
+            problem = image_problem(item, args.widths)
+            if problem:
+                p.error(f"{item['id']}: {problem}")
+        elif urlsplit(str(item.get("url", ""))).scheme not in {"http", "https", "file"}:
+            p.error(f"{item['id']}: URL must be http, https or file")
     return args, items
+
+
+def image_problem(item, widths):
+    from PIL import Image, UnidentifiedImageError
+    try:
+        with Image.open(item["image"]) as image:
+            size = image.size
+    except (OSError, UnidentifiedImageError) as exc:
+        return f"cannot read image: {exc}"
+    if item.get("frame") not in widths or isinstance(item.get("frame"), bool):
+        return f"frame must be one of --widths {widths}"
+    crop = item.get("crop", [0, 0, *size])
+    if (not isinstance(crop, list) or len(crop) != 4 or not all(isinstance(n, int) and not isinstance(n, bool) for n in crop)
+            or crop[0] < 0 or crop[1] < 0 or crop[2] < 1 or crop[3] < 1
+            or crop[0] + crop[2] > size[0] or crop[1] + crop[3] > size[1]):
+        return f"crop must be [x, y, w, h] in whole pixels inside the {size[0]}x{size[1]} image"
+    return None
+
+
+def frame_image(item, width, out):
+    """Crop a screenshot to its screen, scale it to the frame width and cut it to the capture height."""
+    from PIL import Image
+    with Image.open(item["image"]) as source:
+        x, y, w, h = item.get("crop", [0, 0, *source.size])
+        image = source.convert("RGB").crop((x, y, x + w, y + h))
+    image = image.resize((width, max(1, round(image.height * width / image.width))), Image.LANCZOS)
+    image = image.crop((0, 0, width, min(image.height, 844 if width < 600 else 900)))
+    path = out / f"{item['key']}-{width}.png"
+    image.save(path)
+    return path.name
 
 
 def capture(browser, item, width, out, args):
@@ -141,7 +179,7 @@ def board(items, args, rating_id=None):
         options.append((key, str(item["label"])))
     actions = ('<div class="rating-actions"><button type="submit" disabled>평가 제출</button>'
                '<output id="rated-count" aria-live="polite"></output><span role="status"></span></div>') if args.ratings else ""
-    return render_board(args.title, "취향", "".join(cells), options, lang="ko", layout="taste",
+    return render_board(args.title, args.stage, "".join(cells), options, lang="ko", layout="taste",
                         actions=actions, rated=args.ratings,
                         board_key=rating_id or board_identity(args.out / "index.html"))
 
@@ -163,16 +201,23 @@ def main(argv):
             for item in items:
                 item["shots"], item["errors"] = [], []
                 for width in args.widths:
+                    if "image" in item:
+                        # A screenshot stands for one width only; the card shows just that one.
+                        if width == item["frame"]:
+                            item["shots"].append((width, frame_image(item, width, shots_dir)))
+                        continue
                     name, errors = capture(browser, item, width, shots_dir, args)
                     item["shots"].append((width, name))
                     item["errors"] += [f"{width}: {e}" for e in errors]
                     failed += name is None
-                print(f"{item['label']}\t{item['url']}\t{'; '.join(item['errors']) or 'ok'}", file=sys.stderr)
+                source = item.get("url") or item["image"]
+                print(f"{item['label']}\t{source}\t{'; '.join(item['errors']) or 'ok'}", file=sys.stderr)
         finally:
             browser.close()
     rating_id = str(uuid4()) if args.ratings else None
     (args.out / "index.html").write_text(board(items, args, rating_id), encoding="utf-8")
-    key = [{"label": i["label"], "id": i["id"], "url": i["url"], "note": i.get("note", ""),
+    key = [{"label": i["label"], "id": i["id"], "note": i.get("note", ""),
+            **({k: i[k] for k in ("image", "crop", "frame") if k in i} if "image" in i else {"url": i["url"]}),
             "shots": {str(w): n for w, n in i["shots"]}, "errors": i["errors"]} for i in items]
     manifest = {"title": args.title, "question": args.question, "items": key}
     if args.ratings:

@@ -100,6 +100,58 @@ class Scripts(unittest.TestCase):
         self.cli("originality-check", "--url", original.as_uri(), "--reference", distinct.as_uri(), "--out", out)
         self.assertLess(json.loads((out / "originality.json").read_text())["references"][0]["similarity"], .85)
 
+    def test_image_reference_side_by_side_and_originality(self):
+        rows = "".join(f"<div class=row><i></i><div><b>{t}</b><p>{s}</p></div></div>" for t, s in
+                       [("Sales Outbound", "Drafts queued"), ("Talent Scout", "Shortlist ready"),
+                        ("Growth", "A/B variants"), ("Support", "12 tickets resolved")])
+        app = ("<style>body{margin:0;font:16px sans-serif;background:BG;color:FG}header{height:56px;padding:12px 16px;"
+               "font:700 28px sans-serif}.row{display:flex;gap:12px;padding:14px 16px}i{width:44px;height:44px;"
+               "border-radius:50%;background:ACC}b{display:block}p{margin:4px 0 0;opacity:.7}nav{position:fixed;"
+               "bottom:16px;left:16px;right:16px;height:64px;border-radius:32px;background:ACC}</style>"
+               f"<header>TITLE</header>{rows}<nav></nav>")
+        paint = lambda bg, fg, acc, title: app.replace("BG", bg).replace("FG", fg).replace("ACC", acc).replace("TITLE", title)
+        self.write("ref-app.html", paint("#fff", "#111", "#3b82f6", "Team"))
+        ours = self.write("ours.html", paint("#1b1530", "#f2e9ff", "#e0457b", "Lanes today"))
+        other = self.write("other.html", "<style>body{margin:0;font:16px sans-serif}h1{margin:200px 24px 8px;"
+                           "text-align:center}.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:24px}"
+                           ".grid div{height:120px;background:#ddd;border-radius:16px}</style><h1>Good morning</h1>"
+                           "<div class=grid><div></div><div></div><div></div><div></div></div>")
+        # A store-style mockup: the reference app inside a bezel on a coloured marketing background.
+        mockup = self.write("mockup.html", '<body style="margin:0;background:linear-gradient(90deg,#9cf,#fc9)">'
+                            '<iframe src="ref-app.html" style="position:absolute;left:500px;top:30px;width:390px;'
+                            'height:844px;border:12px solid #111"></iframe></body>')
+        capture = self.root / "capture"
+        self.cli("taste-board", "--item", "m", mockup.as_uri(), "--item", "o", ours.as_uri(),
+                 "--widths", "1440", "--settle", "100", "--out", capture)
+        items = [{"id": "ours", "url": ours.as_uri()},
+                 {"id": "ref", "image": "capture/shots/m-1440.png", "frame": 390, "crop": [512, 42, 390, 844]}]
+        board = self.root / "sbs"
+        self.cli("taste-board", "--items", self.write("sbs-items.json", items), "--widths", "1440,390",
+                 "--number", "--stage", "다듬기", "--settle", "100", "--out", board)
+        key = {item["id"]: item for item in json.loads((board / "key.json").read_text())["items"]}
+        self.assertEqual(key["ref"]["shots"], {"390": f"{key['ref']['label']}-390.png"})
+        self.assertEqual(sorted(key["ours"]["shots"]), ["1440", "390"])
+        self.assertEqual(key["ref"]["crop"], [512, 42, 390, 844])
+        page = (board / "index.html").read_text()
+        self.assertNotIn("캡처 실패", page)
+        self.assertIn("다듬기", page)
+        shot = board / "shots" / key["ref"]["shots"]["390"]
+        out = self.root / "originality-image"
+        self.cli("originality-check", "--url", ours.as_uri(), "--reference", shot, "--reference", other.as_uri(),
+                 "--width", 390, "--out", out, expected=1)
+        result = json.loads((out / "originality.json").read_text())
+        self.assertEqual([r["method"] for r in result["references"]], ["pixels", "dom"])
+        self.assertGreater(result["references"][0]["similarity"], .85)  # same layout, other colours and copy
+        self.assertTrue(result["references"][1]["pass"])
+        self.assertIn('src="render-1.png"', (out / "index.html").read_text())
+        self.cli("originality-check", "--url", other.as_uri(), "--reference", shot, "--width", 390, "--out", out)
+        self.assertLess(json.loads((out / "originality.json").read_text())["references"][0]["similarity"], .5)
+        for change, message in (({"crop": [512, 42, 390, 900]}, "crop must be"), ({"frame": 768}, "frame must be one of")):
+            with self.subTest(message):
+                bad = self.write("bad-items.json", [items[0], {**items[1], **change}])
+                result = self.cli("taste-board", "--items", bad, "--widths", "1440,390", "--out", board, expected=2)
+                self.assertIn(message, result.stderr)
+
     def test_animatic_scene_and_board(self):
         page = self.write("scene.html", SCENE)
         out = self.root / "animation"
