@@ -88,6 +88,8 @@ At a stage start, read the one or two installed skills that fit its work and rec
 
 A helper does not authorize new scope, another owner interview or skipped checks. A missing skill is recorded as a gap, not claimed.
 
+**Existing libraries first.** Before hand-building a component, interaction, motion system, chart, editor or other behaviour, look for an established library in the project's stack (official docs and repositories; maintenance, licence, size). Prefer headless or unstyled ones, so `DESIGN.md` tokens stay the only values; a library's own theme is not a second value source. Record each need with what was considered, what was chosen and why in `decisions.md` (Libraries). A few lines of code need no dependency.
+
 ## Roles
 
 A logical division; a small job runs them in sequence. The Lead owns scope, gates, `brief.md`, `taste.md`, `DESIGN.md` and shared component APIs. Taste and direction, System, Motion, Implementation and Independent review take the stages in [role briefs](references/roles.md). In OMP they are subagents; the reviewer is one that did not build the page.

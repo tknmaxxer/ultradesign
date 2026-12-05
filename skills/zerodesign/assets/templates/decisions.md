@@ -24,6 +24,14 @@ One entry per gate opening and per owner reply. Approval is recorded only with a
 | --- | --- | --- | --- |
 | | | | |
 
+## Libraries
+
+One row per need looked up before building it. Unstyled or themeable by tokens; a library's own theme is not a value source.
+
+| Need | Considered (with links) | Chosen | Why, or why none | Licence |
+| --- | --- | --- | --- | --- |
+| | | | | |
+
 ## Review rounds
 
 | Round (0 = baseline, 1–3 = fix and replay) | Method (`remorsearch` / `fallback`) | Reviewer (`independent` / `self`) | Report | Open findings |

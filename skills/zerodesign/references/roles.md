@@ -7,6 +7,7 @@ A logical division of the work. A small job runs the roles in sequence in one se
 - Read the recorded artifacts first (`brief.md`, `taste.md`, the approved direction, `DESIGN.md`, `decisions.md`). Do not infer a decision that is not recorded.
 - Use real copy and real content. No lorem ipsum, no invented prices, dates, clients or numbers.
 - Run the [craft checklist](craft.md) on anything you render before handing it on.
+- Look for an established library before hand-building a behaviour, and record the choice under Libraries in `decisions.md` ([existing libraries first](../SKILL.md#supporting-skills)).
 - Only the Lead talks to the owner and opens boards and gates.
 
 ## Lead

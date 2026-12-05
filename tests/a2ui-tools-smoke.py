@@ -206,6 +206,50 @@ class A2uiTools(unittest.TestCase):
                                    "--out", self.root / "bad", "--width", 390, expected=1)
                 self.assertIn(message, out)
 
+    def test_hierarchy_check_finds_hand_built_items_by_role_and_test_id(self):
+        screen = {"id": "inbox", "primaryAction": "open_item", "items": [
+            {"id": "waiting", "priority": 1, "says": "2 approvals waiting", "words": 4, "locate": {"testId": "waiting-count"}},
+            {"id": "title", "priority": 3, "says": "Screen name", "words": 1, "locate": {"role": "heading", "name": "받은함"}},
+            {"id": "open_item", "priority": "action", "says": "Open", "words": 1, "locate": {"role": "button", "name": "열기"}},
+        ]}
+        page = ("<!doctype html><meta charset='utf-8'><style>body{{margin:0;font-family:sans-serif}}h1{{font-size:14px}}"
+                ".count{{font-size:{p1}px}}button{{font-size:15px}}</style><{root}><h1>받은함</h1>"
+                "<p class='count' data-testid='waiting-count'>2 approvals waiting</p>{extra}<button>열기</button></{root}>")
+        table = self.write("located.json", screen)
+        good = self.write("located.html", page.format(p1=40, root="main", extra=""))
+        self.run_cli("hierarchy-check", "--url", good.as_uri(), "--hierarchy", table, "--out", self.root / "located", "--width", 390)
+        components = json.loads((self.root / "located/hierarchy.json").read_text())["viewports"][0]["components"]
+        self.assertEqual({c["id"]: c["emphasis"] for c in components}, {"waiting": "p1", "title": "p3", "open_item": "primary"})
+        self.assertIn('button "열기"', (self.root / "located/aria-390.yml").read_text())
+        cases = {
+            'Expected one surface {"role": "main"}, found 0': page.format(p1=40, root="div", extra=""),
+            "does not dominate": page.format(p1=12, root="main", extra=""),
+            "matches 2 elements": page.format(p1=40, root="main", extra="<p data-testid='waiting-count'>again</p>"),
+        }
+        for message, html in cases.items():
+            with self.subTest(message):
+                out = self.run_cli("hierarchy-check", "--url", self.write("located-bad.html", html).as_uri(), "--hierarchy", table,
+                                   "--out", self.root / "located-bad", "--width", 390, "--timeout", 2000, expected=1)
+                self.assertIn(message, out)
+        renamed = {**screen, "items": [*screen["items"][:2], {**screen["items"][2], "locate": {"role": "button", "name": "보기"}}]}
+        out = self.run_cli("hierarchy-check", "--url", good.as_uri(), "--hierarchy", self.write("renamed.json", renamed),
+                           "--out", self.root / "renamed", "--width", 390, expected=1)
+        self.assertIn("Approved item 'open_item' is not visible", out)
+        sheet = {**screen, "surface": {"role": "dialog", "name": "결정"}}
+        dialog = self.write("dialog.html", page.format(p1=40, root="main", extra="").replace("<main>", "<main><div role='dialog' aria-label='결정'>")
+                            .replace("</main>", "</div></main>"))
+        self.run_cli("hierarchy-check", "--url", dialog.as_uri(), "--hierarchy", self.write("sheet.json", sheet),
+                     "--out", self.root / "sheet", "--width", 390)
+        unlocated = {k: v for k, v in screen["items"][2].items() if k != "locate"}
+        for broken, message in (({**screen, "items": [*screen["items"][:2], unlocated]}, "every hierarchy item a locate"),
+                                ({**screen, "surface": {"css": "main"}}, "must be")):
+            with self.subTest(message):
+                result = subprocess.run(["uv", "run", "--script", str(TOOLS / "hierarchy-check"), "--url", good.as_uri(),
+                                         "--hierarchy", str(self.write("broken.json", broken)), "--out", str(self.root / "b")],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
+
     def test_hierarchy_check_reads_a_screen_from_the_map(self):
         screen = {**TABLE, "id": "handoff", "order": 1, "title": "Handoff", "asset": "list", "motion": "None",
                   "visualRole": "product-ui", "states": ["normal"], "responsive": "One column", "principles": []}

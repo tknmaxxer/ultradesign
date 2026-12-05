@@ -3,12 +3,18 @@
 # requires-python = ">=3.10"
 # dependencies = ["playwright==1.65.1"]
 # ///
-"""Check a rendered A2UI screen against its hierarchy at several widths.
+"""Check a rendered screen against its hierarchy at several widths.
 
-The renderer marks the generated area with data-zd-surface and each catalog
-component root with data-zd-id, data-zd-component and data-zd-emphasis. Per
-width this checks: exactly one P1, shown in the first viewport, whose largest
-type is strictly larger than any other text in the surface; P2 type at least as
+Two ways to find what to measure. A hand-built site or app needs no markup of
+its own: each table item carries "locate", {"role", "name"?} (Playwright
+getByRole, preferred) or {"testId"} (data-testid), found inside the table's
+"surface" locator (default {"role": "main"}; a sheet is {"role": "dialog",
+"name": ...}); each item's emphasis comes from the approved table. Every run
+saves aria-<width>.yml, the page's ARIA snapshot, to write locators from. An A2UI
+renderer instead marks the generated area with data-zd-surface and each
+catalog component root with data-zd-id, data-zd-component and
+data-zd-emphasis. Per width this checks: exactly one P1, shown in the first
+viewport, whose largest type is strictly larger than any other text in the surface; P2 type at least as
 large as P3 type; exactly one primary action, fully inside the first viewport.
 With --hierarchy it also checks that every approved item renders with the
 emphasis the owner approved and that the primary action is the approved one.
@@ -28,47 +34,109 @@ from pathlib import Path
 import sys
 from urllib.parse import urlsplit
 
-PROBE = r"""() => {
-    const surfaces = document.querySelectorAll("[data-zd-surface]");
-    const error = document.querySelector("[data-zd-error]");
-    if (surfaces.length !== 1) return { surfaces: surfaces.length, error: error?.textContent?.trim() ?? null };
-    const surface = surfaces[0];
+
+def fail(message):
+    """Usage or load error: exit 2, as documented."""
+    print(f"error: {message}", file=sys.stderr)
+    raise SystemExit(2)
+
+# Measures one surface element and its hierarchy items ({id, component, emphasis, el}; el is null when not found).
+MEASURE = r"""([surface, items]) => {
     const visible = el => {
         const s = getComputedStyle(el);
         return el.getClientRects().length > 0 && s.visibility === "visible" && s.opacity !== "0";
     };
+    const found = items.filter(item => item.el);
+    // The innermost item containing a node owns it.
+    const owner = node => found.filter(item => item.el.contains(node))
+        .find((item, _, all) => !all.some(other => other !== item && item.el.contains(other.el)));
+    const lead = found.find(item => item.emphasis === "p1")?.el;
     const texts = [];
     for (const el of surface.querySelectorAll("*")) {
         if (!visible(el)) continue;
         const own = Array.from(el.childNodes).some(n => n.nodeType === Node.TEXT_NODE && n.textContent.trim());
         const control = el.matches("input, textarea, select");
         if (!own && !control) continue;
-        texts.push({ el, size: parseFloat(getComputedStyle(el).fontSize),
-                     owner: el.closest("[data-zd-id]")?.getAttribute("data-zd-id") ?? null });
+        texts.push({ el, size: parseFloat(getComputedStyle(el).fontSize), owner: owner(el)?.id ?? null });
     }
-    const components = [];
-    for (const el of surface.querySelectorAll("[data-zd-id]")) {
+    const components = items.map(({ id, component, emphasis, el }) => {
+        if (!el) return { id, component, emphasis, visible: false, top: 0, bottom: 0, left: 0, right: 0, maxFont: 0, text: "" };
         const rect = el.getBoundingClientRect();
         const inside = texts.filter(t => el.contains(t.el));
-        components.push({
-            id: el.getAttribute("data-zd-id"),
-            component: el.getAttribute("data-zd-component"),
-            emphasis: el.getAttribute("data-zd-emphasis"),
+        return {
+            id, component, emphasis,
             visible: visible(el) && rect.width > 0 && rect.height > 0,
             top: rect.top + scrollY, bottom: rect.bottom + scrollY, left: rect.left, right: rect.right,
             maxFont: inside.length ? Math.max(...inside.map(t => t.size)) : 0,
             text: (el.innerText || "").trim().slice(0, 120),
-        });
-    }
+        };
+    });
     return {
-        surfaces: 1, error: error?.textContent?.trim() ?? null,
+        surfaces: 1, error: null,
         viewportHeight: innerHeight, viewportWidth: innerWidth,
         horizontalOverflowPx: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth),
         components,
         texts: texts.map(t => ({ size: t.size, owner: t.owner,
-            inP1: !!t.el.closest('[data-zd-emphasis="p1"]'), text: t.el.textContent.trim().slice(0, 60) })),
+            inP1: !!lead && lead.contains(t.el), text: t.el.textContent.trim().slice(0, 60) })),
     };
 }"""
+
+
+def locator(scope, spec):
+    """A Playwright locator from {"role", "name"?} (preferred) or {"testId"} (data-testid)."""
+    if "testId" in spec:
+        return scope.get_by_test_id(spec["testId"])
+    return scope.get_by_role(spec["role"], name=spec["name"], exact=True) if "name" in spec else scope.get_by_role(spec["role"])
+
+
+def located(table):
+    """True when the table finds its items by role/name or test ID; validates every spec."""
+    items = (table or {}).get("items", [])
+    marked = [item for item in items if "locate" in item]
+    if not marked:
+        return False
+    if len(marked) != len(items):
+        fail("give every hierarchy item a locate, or none (A2UI data-zd markup)")
+    for spec in [item["locate"] for item in items] + [table.get("surface", {"role": "main"})]:
+        role = isinstance(spec, dict) and set(spec) in ({"role"}, {"role", "name"}) and all(isinstance(v, str) and v for v in spec.values())
+        test_id = isinstance(spec, dict) and set(spec) == {"testId"} and isinstance(spec["testId"], str) and spec["testId"]
+        if not (role or test_id):
+            fail(f'locate {spec!r} must be {{"role", "name"?}} or {{"testId"}}')
+    return True
+
+
+def emphasis(item, table):
+    return {1: "p1", 2: "p2", 3: "p3"}.get(item.get("priority")) or (
+        "primary" if item.get("id") == table.get("primaryAction") else "secondary")
+
+
+def probe(page, table, by_locator):
+    """Find the surface and items, by the table's locators or by A2UI data-zd markup, then measure them."""
+    notes = []
+    if by_locator:
+        spec = table.get("surface", {"role": "main"})
+        surface = locator(page, spec)
+        surfaces = surface.element_handles()
+        if len(surfaces) != 1:
+            return {"surfaces": len(surfaces), "surface": json.dumps(spec), "error": None}, notes
+        items = []
+        for item in table["items"]:
+            handles = locator(surface, item["locate"]).element_handles()
+            if len(handles) > 1:
+                notes.append(f"{item['id']!r} locate {item['locate']} matches {len(handles)} elements; make it unique.")
+            items.append({"id": item["id"], "component": None, "emphasis": emphasis(item, table),
+                          "el": handles[0] if len(handles) == 1 else None})
+    else:
+        error = page.query_selector("[data-zd-error]")
+        if error:
+            return {"error": error.text_content().strip()}, notes
+        surfaces = page.query_selector_all("[data-zd-surface]")
+        if len(surfaces) != 1:
+            return {"surfaces": len(surfaces), "surface": "[data-zd-surface]", "error": None}, notes
+        items = [{"id": el.get_attribute("data-zd-id"), "component": el.get_attribute("data-zd-component"),
+                  "emphasis": el.get_attribute("data-zd-emphasis"), "el": el}
+                 for el in surfaces[0].query_selector_all("[data-zd-id]")]
+    return page.evaluate(MEASURE, [surfaces[0], items]), notes
 
 
 def positive(value):
@@ -81,21 +149,21 @@ def positive(value):
 def load_table(path, screen):
     if not path:
         if screen:
-            raise SystemExit("error: --screen needs --hierarchy")
+            fail("--screen needs --hierarchy")
         return None
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
-        raise SystemExit(f"error: cannot read {path}: {error}") from None
+        fail(f"cannot read {path}: {error}")
     if not isinstance(data.get("sections"), list):
         if screen:
-            raise SystemExit(f"error: {path} is one table, not a composition; drop --screen")
+            fail(f"{path} is one table, not a composition; drop --screen")
         return data
     if not screen:
-        raise SystemExit(f"error: {path} is a composition; name the section with --screen")
+        fail(f"{path} is a composition; name the section with --screen")
     match = [s for s in data["sections"] if isinstance(s, dict) and s.get("id") == screen]
     if len(match) != 1:
-        raise SystemExit(f"error: no section {screen!r} in {path}")
+        fail(f"no section {screen!r} in {path}")
     return match[0]
 
 
@@ -104,7 +172,7 @@ def evaluate(probe, table):
     if probe.get("error"):
         return [f"Renderer reported an error: {probe['error'][:200]}"]
     if probe.get("surfaces") != 1:
-        return [f"Expected one [data-zd-surface], found {probe.get('surfaces')}."]
+        return [f"Expected one surface {probe.get('surface')}, found {probe.get('surfaces')}."]
     height = probe["viewportHeight"]
     components = [c for c in probe["components"] if c["visible"]]
     by_id = {c["id"]: c for c in components}
@@ -135,8 +203,7 @@ def evaluate(probe, table):
                         f"outside the first viewport ({height}px).")
     if table:
         for item in table.get("items", []):
-            expected = {1: "p1", 2: "p2", 3: "p3"}.get(item.get("priority")) or (
-                "primary" if item.get("id") == table.get("primaryAction") else "secondary")
+            expected = emphasis(item, table)
             rendered = by_id.get(item.get("id"))
             if not rendered:
                 failures.append(f"Approved item {item.get('id')!r} is not visible.")
@@ -168,8 +235,9 @@ def main():
         parser.error("give one --height per --width")
     heights = args.height or [844 if width < 600 else 900 for width in widths]
     table = load_table(args.hierarchy, args.screen)
+    by_locator = located(table)
 
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import TimeoutError as PlaywrightTimeout, sync_playwright
 
     args.out.mkdir(parents=True, exist_ok=True)
     results = []
@@ -182,15 +250,23 @@ def main():
             try:
                 response = page.goto(args.url, wait_until="load", timeout=args.timeout)
                 if response and not response.ok:
-                    raise SystemExit(f"error: HTTP {response.status} at {args.url}")
-                page.wait_for_selector("[data-zd-surface], [data-zd-error]", timeout=args.timeout)
+                    fail(f"HTTP {response.status} at {args.url}")
+                if by_locator:
+                    try:
+                        locator(page, table.get("surface", {"role": "main"})).first.wait_for(timeout=args.timeout)
+                    except PlaywrightTimeout:
+                        pass  # No such landmark: the probe reports it as a failed check.
+                else:
+                    page.wait_for_selector("[data-zd-surface], [data-zd-error]", timeout=args.timeout)
                 page.evaluate("() => document.fonts.ready")
                 page.screenshot(path=args.out / f"first-{width}.png")
                 page.screenshot(path=args.out / f"full-{width}.png", full_page=True)
-                probe = page.evaluate(PROBE)
-                failures = evaluate(probe, table) + [f"Page error: {error[:200]}" for error in errors]
+                # Roles and accessible names as Playwright sees them: the source for writing each item's locate.
+                (args.out / f"aria-{width}.yml").write_text(page.locator("body").aria_snapshot() + "\n", encoding="utf-8")
+                measured, notes = probe(page, table, by_locator)
+                failures = notes + evaluate(measured, table) + [f"Page error: {error[:200]}" for error in errors]
                 results.append({"width": width, "height": height, "pass": not failures, "failures": failures,
-                                "components": probe.get("components", [])})
+                                "components": measured.get("components", [])})
             finally:
                 page.close()
         browser.close()

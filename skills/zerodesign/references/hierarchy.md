@@ -98,8 +98,14 @@ not apply; `hierarchy-check` does, per screen.
 ```json
 {
   "page": "product",
-  "sections": [ { "id": "inbox", "order": 1, "title": "Inbox", "…": "…" },
-                { "id": "decision_sheet", "order": 2, "title": "Decision sheet", "…": "…" } ],
+  "sections": [
+    { "id": "inbox", "order": 1, "title": "Inbox", "primaryAction": "open_item", "…": "…",
+      "items": [ { "id": "waiting", "priority": 1, "says": "2 approvals, 1 question", "words": 6,
+                   "locate": { "testId": "waiting-count" } },
+                 { "id": "open_item", "priority": "action", "says": "Open", "words": 1,
+                   "locate": { "role": "button", "name": "열기" } } ] },
+    { "id": "decision_sheet", "order": 2, "title": "Decision sheet",
+      "surface": { "role": "dialog", "name": "결정" }, "…": "…" } ],
   "flows": [
     {
       "id": "approve", "task": "Answer an approval waiting for me",
@@ -143,9 +149,19 @@ area; P2 type is never smaller than P3 type; exactly one primary action, fully
 in the first viewport; no horizontal overflow; each item renders with its
 approved emphasis. For an app, pass the map itself and the screen:
 `hierarchy-check --url <screen state link> --hierarchy composition.json --screen inbox`.
-The rendered screen marks its region `data-zd-surface` and each table item's
-root with `data-zd-id`, `data-zd-component` and `data-zd-emphasis` (`p1`, `p2`,
-`p3`, `primary`, `secondary`).
+A hand-built screen needs no markup for the check: each table item names how
+to find it with `locate`, the way Playwright and Testing Library recommend,
+by role and accessible name (`{"role": "button", "name": "허용"}`), or by
+`{"testId": "..."}` (`data-testid`) when the item has no role or stable name,
+such as a count line. The screen's region is `surface`, by default
+`{"role": "main"}`; an overlay is `{"role": "dialog", "name": "..."}`. Emphasis
+comes from the approved table. Each run writes `aria-<width>.yml`, Playwright's
+ARIA snapshot of the screen: copy roles and names from it rather than guessing,
+and give an item a test ID when its accessible name is long or changes with the
+data. A locator that finds nothing or several elements fails, which also catches a screen without a `main` landmark or an unnamed
+control. An A2UI renderer marks its output instead (`data-zd-surface` on the
+region, `data-zd-id`, `data-zd-component` and `data-zd-emphasis` on each item);
+then items carry no `locate`.
 
 These checks measure size and position. They do not judge whether P1 says the
 right thing or whether the screen looks good; those stay with the owner at the
