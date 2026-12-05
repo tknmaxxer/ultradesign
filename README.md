@@ -64,7 +64,8 @@ OMP: a plain chat request to use Zerodesign starts the workflow through `zerodes
 Run from the checkout, or from the installed skill's `scripts/` with `uv run --script`.
 
 ```sh
-uv run --script skills/zerodesign/scripts/brief-board.py /path/to/run/brief.md
+skills/zerodesign/scripts/brand-scan --project ~/dev/projects/app --name Cataly --out /path/to/run/brand.json
+uv run --script skills/zerodesign/scripts/brief-board.py /path/to/run/brief.md  # needs brand.json beside it
 scripts/reference-board 'company site studio' --kind mood --platform web --screenshot
 skills/zerodesign/scripts/taste-board --items refs.json --out taste/r1 --shuffle 7 --number --ratings
 scripts/palette-board --input palettes.json --out palette.html

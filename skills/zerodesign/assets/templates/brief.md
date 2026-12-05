@@ -9,6 +9,14 @@ Use the project name as the single `#` title. Replace this paragraph with one se
 - Mode (`implement`, `plan`, `review`):
 - Stack, existing system, target devices:
 
+## Brand
+
+From `brand-scan` (`brand.json`) and the files it lists. Every line names its source path. A fixed item binds taste, direction and system; it is not re-picked on a board.
+
+- Fixed (palette, type, marks and symbols, the name's meaning, slogan, things not to show):
+- Open (what the brand leaves to this project):
+- Nothing found: the scan's searched places and the owner's answer, verbatim:
+
 ## Users and tasks
 
 - Who comes (one real person, what they did just before arriving):
@@ -38,7 +46,6 @@ Words the owner used about the feel ("믿음직하게", "가볍지 않게"), ver
 
 - What exists (text, photos, case studies, logos; what is in it, not that it exists):
 - What is missing (price, lead time, case studies, photos). Missing facts stay open and are not written into the copy:
-- Fixed brand constraints (name, fonts, colours, slogan):
 
 ## Asset inventory
 

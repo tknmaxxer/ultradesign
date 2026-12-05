@@ -36,6 +36,7 @@ A dislike without a reason is a complete, useful answer. Never ask why, never as
 - One at a time, in plain words, in his language. At most three before the brief gate.
 - Open: who, when, what happened, what must the visitor do. The tool rejects yes/no and menu shapes here because a fact is described, not picked.
 - Vague words ("신뢰감 있게", "고급스럽게") in a fact answer are not chased with a ladder of questions. They go to the taste stage as a board: show three renders that read that word differently and let him point.
+- Where the brand already lives (a site, a logo, colours, a design repo) is a fact. Ask it when `brand-scan` finds nothing; never ask which colours he likes.
 - Unknown facts stay marked as open or hypothesis in the artifact. Never invent price, dates, numbers, names or clients.
 
 ## Gates

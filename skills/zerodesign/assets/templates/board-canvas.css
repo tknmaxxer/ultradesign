@@ -123,6 +123,17 @@ legend { padding: 0; margin-bottom: 6px; font-size: 14px; color: var(--muted); f
 .swatch { height: 80px; border: 1px solid #999; border-radius: 4px }
 .swatches code { font-size: 11px }
 .frame .sources { margin-top: 14px }
+.brand-card .frame h3:first-child { margin-top: 0 }
+.brand-card .swatches li { flex: 1 0 52px }
+.brand-card .swatch { height: 40px; border-color: #0000001f }
+.brand-card .swatches code { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; background: none; padding: 0 }
+.frame .brand-sources { list-style: none; padding: 0 }
+.frame .brand-sources li { font-size: 13px; line-height: 1.5 }
+.frame .brand-also { font-size: 13px; color: var(--muted); margin: 2px 0 8px }
+.frame .brand-alert { background: var(--lime); padding: 13px 15px; border-radius: 6px; font-size: 16px }
+.brand-marks { display: grid; grid-template-columns: repeat(auto-fill, minmax(90px, 1fr)); gap: 10px }
+.brand-marks img { max-height: 64px; width: auto; max-width: 100%; margin: auto; object-fit: contain }
+.brand-marks figcaption { margin-top: 5px; font-size: 11px; color: var(--muted); overflow-wrap: anywhere }
 dialog { width: min(94vw, 78rem); max-width: none; max-height: 90dvh; overflow: auto; margin: auto; padding: 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); color: var(--ink); box-shadow: 0 12px 60px #1112 }
 dialog::backdrop { background: #1118 }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px }

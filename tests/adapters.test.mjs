@@ -33,7 +33,7 @@ for (const host of hosts) {
       'scripts/stylescape-board', 'scripts/animatic', 'scripts/text-only-lint', 'scripts/originality-check',
       'scripts/scene-qa', 'scripts/visual_tools.py', 'scripts/board-serve.mjs', 'scripts/board-feedback.mjs', 'scripts/taste-board-ratings.js',
       'assets/a2ui/v1_0/agent_to_renderer.json', 'assets/templates/guard/check.mjs',
-      'scripts/brief-board.py', 'scripts/board_canvas.py', 'assets/templates/board.html',
+      'scripts/brief-board.py', 'scripts/brand-scan', 'scripts/board_canvas.py', 'assets/templates/board.html',
       'assets/templates/board-canvas.css', 'assets/templates/board-canvas.js', 'assets/templates/brief.md',
       'assets/brand/mark.svg',
       'assets/fonts/OFL.txt', 'assets/fonts/noto-sans.woff2', 'assets/fonts/noto-sanskr.woff2',

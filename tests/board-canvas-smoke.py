@@ -47,6 +47,14 @@ class BoardCanvas(unittest.TestCase):
         self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
         return result
 
+    def brief(self, source, lang):
+        """brief-board needs a brand-scan record beside brief.md; these boards have no brand sources."""
+        if not (source.parent / "brand.json").exists():
+            project = source.parent / "no-brand-project"
+            project.mkdir()
+            self.cli("brand-scan", "--project", project, "--name", "Zyxqvbrand", "--out", source.parent / "brand.json")
+        return self.cli("brief-board.py", source, "--lang", lang)
+
     def open(self, page, url):
         page.goto(url)
         page.locator(".world.ready > .node").first.wait_for(state="visible", timeout=10000)
@@ -82,14 +90,15 @@ class BoardCanvas(unittest.TestCase):
                           '![Desktop](screen.png "데스크톱")\n\n![Mobile](mobile.png "모바일")\n\n'
                           "## 사용자\n\n**사실.** 한국어 日本語 中文 العربية.\n\n## 검증\n\n세 개를 제출한다.\n",
                           encoding="utf-8")
-        self.cli("brief-board.py", source, "--lang", "ko")
+        self.brief(source, "ko")
         url = source.with_suffix(".html").as_uri()
         page = self.browser.new_page(viewport={"width": 1440, "height": 900})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
         try:
             self.open(page, url)
-            self.assertEqual(page.locator(".node").count(), 4)
+            self.assertEqual(page.locator(".node").count(), 5)
+            expect(page.locator("#brand .brand-alert")).to_be_visible()
             self.assertTrue(page.locator(".media-card img").evaluate_all("(images) => images.every(i => i.naturalWidth > 0)"))
             camera = page.locator("#world").evaluate("(n) => n.style.transform")
             neighbor = page.locator("#section-2").evaluate("(n) => n.style.top")
@@ -130,7 +139,7 @@ class BoardCanvas(unittest.TestCase):
         finally:
             page.close()
         source.write_text("# 日本語\n\n確認\n\n## 中国語\n\n繁體字、字体。\n", encoding="utf-8")
-        self.cli("brief-board.py", source, "--lang", "ja")
+        self.brief(source, "ja")
         self.assertIn("ZD Noto Sans JP", source.with_suffix(".html").read_text(encoding="utf-8"))
 
     def test_generated_rating_board_submits_three_and_preserves_skips(self):
@@ -222,7 +231,7 @@ class BoardCanvas(unittest.TestCase):
         source = folder / "brief.md"
         source.write_text("# 피드백 보드\n\n카드 의견을 확인한다.\n\n## 방문자\n\n원래 문장입니다.\n\n## 성공\n\n연락한다.\n",
                           encoding="utf-8")
-        self.cli("brief-board.py", source, "--lang", "ko")
+        self.brief(source, "ko")
         board = folder / "brief.html"
         board_id = board.read_text(encoding="utf-8").split('data-board="')[1].split('"')[0]
         server, url = self.serve(board)
@@ -268,7 +277,7 @@ class BoardCanvas(unittest.TestCase):
 
             # The agent revises the source and re-renders at the same path: same board, new revision.
             source.write_text(source.read_text(encoding="utf-8").replace("원래 문장입니다.", "짧게 고친 문장."), encoding="utf-8")
-            self.cli("brief-board.py", source, "--lang", "ko")
+            self.brief(source, "ko")
             self.assertIn(f'data-board="{board_id}"', board.read_text(encoding="utf-8"))
             expect(page.locator(".revision-status")).to_be_visible()
             self.assertIn("원래 문장입니다.", page.locator("#section-1").text_content())
@@ -313,7 +322,7 @@ class BoardCanvas(unittest.TestCase):
         folder.mkdir()
         source = folder / "brief.md"
         source.write_text("# 휴대폰 보드\n\n공유 주소로 연다.\n\n## 방문자\n\n원래 문장.\n", encoding="utf-8")
-        self.cli("brief-board.py", source, "--lang", "ko")
+        self.brief(source, "ko")
         board = folder / "brief.html"
         server, url = self.serve(board, os.environ["ZD_TAILNET_TEST_PORT"])
         route = "/" + url.rstrip("/").rsplit("/", 1)[1]
@@ -349,7 +358,7 @@ class BoardCanvas(unittest.TestCase):
         self.cli("palette-board", "--input", palettes, "--out", palette)
         directions = self.root / "directions.json"
         directions.write_text(json.dumps({"recommended": "a", "directions": [
-            {"id": key, "name": name, "reasons": ["Fits"], "coreRules": ["One focal point"],
+            {"id": key, "name": name, "brandRoot": "Existing mark", "reasons": ["Fits"], "coreRules": ["One focal point"],
              "tiles": ["screen.png"], "screen": "screen.png", "motion": {"excluded": "Static board"}}
             for key, name in [("a", "First"), ("b", "Second")]]}))
         direction = self.root / "direction/index.html"

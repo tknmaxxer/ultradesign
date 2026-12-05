@@ -37,6 +37,72 @@ class DesignTools(unittest.TestCase):
         self.design.write_text("---\nname: Regression specimen\nversion: alpha\n" + body + "\n---\n## Overview\nSource only.\n")
         return self.run_cli("design-tokens", self.design, "--out", self.css, "--catalog", self.catalog, *extra, root=root, expected=expected)
 
+    def cataly_layout(self):
+        """The 2026-12-05 Cataly run: the app repo sits two levels below the website's design repo it must follow."""
+        projects = self.root / "projects"
+        project = projects / "cataly-app/cs50w"
+        project.mkdir(parents=True)
+        (project / "package.json").write_text(json.dumps({"homepage": "https://github.com/vntrevx/CS50W"}))
+        (projects / "cataly-app/backups/old").mkdir(parents=True)
+        (projects / "cataly-app/backups/old/DESIGN.md").write_text("---\ncolors:\n  stale: \"#000000\"\n---\n")
+        design = projects / "Cataly_Website-design"
+        (design / "src/assets").mkdir(parents=True)
+        (design / "public").mkdir()
+        (design / "DESIGN.md").write_text('---\nname: "Cataly"\ncolors:\n  paper: "#FFF9F3"\n  ruby: "#ff5b78"\n'
+                                          '  accent: "{colors.ruby}"\ntypography:\n  display:\n    fontFamily: "Bodoni Moda, serif"\n---\n')
+        (design / "src/assets/bodoni-moda-latin-500.woff2").write_bytes(b"")
+        (design / "public/logo.svg").write_text('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 4"><circle cx="2" cy="2" r="2" fill="#ff5b78"/></svg>')
+        (projects / "Cataly_Website").mkdir()
+        (projects / "Cataly_Website/CNAME").write_text("cataly.example\n")
+        (projects / "unrelated/public").mkdir(parents=True)
+        (projects / "unrelated/public/logo.svg").write_text("<svg/>")
+        return projects, project
+
+    def test_brand_scan_finds_the_sibling_brand_repo_the_cataly_brief_missed(self):
+        projects, project = self.cataly_layout()
+        run = self.root / "run"
+        output = self.run_cli("brand-scan", "--project", project, "--name", "Cataly", "--name", "카탈리",
+                              "--out", run / "brand.json").stdout
+        brand = json.loads((run / "brand.json").read_text())
+        self.assertTrue(brand["found"])
+        self.assertIn(str(projects / "Cataly_Website-design"), brand["searched"])
+        self.assertNotIn(str(projects / "cataly-app"), brand["searched"], "the project's own container is not rescanned")
+        self.assertNotIn(str(projects / "unrelated"), brand["searched"])
+        [design] = brand["designs"]
+        self.assertEqual(design["path"], str(projects / "Cataly_Website-design/DESIGN.md"))
+        self.assertEqual(design["colors"], [{"name": "paper", "value": "#fff9f3"}, {"name": "ruby", "value": "#ff5b78"}])
+        self.assertEqual(design["fonts"], ["Bodoni Moda"])
+        self.assertEqual([font["family"] for font in brand["fonts"]], ["Bodoni Moda"])
+        self.assertEqual([mark["path"] for mark in brand["marks"]], [str(projects / "Cataly_Website-design/public/logo.svg")])
+        self.assertEqual(brand["urls"], [{"value": "https://cataly.example", "source": str(projects / "Cataly_Website/CNAME")}])
+        self.assertIn("ruby #ff5b78", output)
+
+        brief = run / "brief.md"
+        brief.write_text("# Cataly 앱\n\n팀을 한 화면에서 본다.\n\n## 방문자\n\nCataly 사용자.\n")
+        self.run_cli("brief-board.py", brief, "--lang", "ko")
+        board = (run / "brief.html").read_text()
+        self.assertIn('id="brand"', board)
+        self.assertIn("background-color:#ff5b78", board)
+        self.assertIn("data:image/svg+xml;base64,", board)
+        self.assertIn('href="https://cataly.example"', board)
+        (run / "brand.json").unlink()
+        self.assertIn("brand-scan", self.run_cli("brief-board.py", brief, "--lang", "ko", expected=2).stderr)
+
+    def test_brand_scan_without_sources_marks_the_brief_for_an_owner_question(self):
+        project = self.root / "work/new-site"
+        project.mkdir(parents=True)
+        run = self.root / "run"
+        output = self.run_cli("brand-scan", "--project", project, "--name", "Zyxqv", "--out", run / "brand.json").stdout
+        self.assertFalse(json.loads((run / "brand.json").read_text())["found"])
+        self.assertIn("Ask the owner", output)
+        (run / "brief.md").write_text("# New\n\nA first site.\n\n## Visitors\n\nPeers.\n")
+        self.run_cli("brief-board.py", run / "brief.md", "--lang", "en")
+        self.assertIn("brand-missing", (run / "brief.html").read_text())
+        (run / "brand.json").write_text(json.dumps({**json.loads((run / "brand.json").read_text()),
+                                                    "designs": [{"path": "x", "colors": [{"name": "a", "value": "red;x:y"}]}]}))
+        self.run_cli("brief-board.py", run / "brief.md", "--lang", "en", expected=2)
+        self.run_cli("brand-scan", "--project", project, "--name", "ab", "--out", run / "brand.json", expected=2)
+
     def test_nested_chain_composite_and_virtual_leaf_are_emitted(self):
         self.generate("""colors:
   neutral:

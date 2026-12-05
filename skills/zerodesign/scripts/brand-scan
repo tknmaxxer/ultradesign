@@ -1,0 +1,241 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["PyYAML==6.0.3"]
+# ///
+"""Find the brand a project already has before the brief is written.
+
+A product's brand often lives outside the repo being designed: a sibling website repo, its design repo, a logo
+folder. This scans the project and the repos around it whose folder names contain the brand name, and records
+what it finds with the source path of every value:
+
+  - DESIGN.md front matter: literal colours and font families;
+  - token files (tokens*.json, *.tokens.json, tokens.css): literal colours;
+  - logo, mark, favicon and wordmark images;
+  - font files;
+  - the live site address (CNAME, package.json homepage).
+
+  scripts/brand-scan --project ~/dev/projects/app --name Cataly --name 카탈리 --out <run>/brand.json
+
+Searched: the project, and every folder up to two levels below the project's parent and grandparent whose
+normalised name (lower case, letters and digits only) contains a normalised brand name. Ancestors of the project
+are not rescanned. Exit 0 with `found` true or false in the record; 2 on bad input.
+"""
+
+import argparse
+import json
+from pathlib import Path
+import re
+import sys
+
+import yaml
+
+SKIP = {"node_modules", ".git", "dist", "dist-preview", "build", "storybook-static", "coverage", ".venv", "venv",
+        "target", "__pycache__", "backups", ".next", ".cache", ".turbo", "vendor", "storybook", "sb-common-assets"}
+# Repository and package hosts are not the brand's live site.
+CODE_HOSTS = re.compile(r"^https?://(?:www\.)?(?:github\.com|gitlab\.com|bitbucket\.org|npmjs\.com|www\.npmjs\.com)(?:/|$)", re.I)
+MARK = re.compile(r"(logo|mark|brand|favicon|symbol|wordmark|emblem)", re.I)
+IMAGES = {".svg", ".png", ".webp", ".jpg", ".jpeg", ".ico"}
+FONTS = {".woff2", ".woff", ".ttf", ".otf"}
+HEX = re.compile(r"^#(?:[0-9a-fA-F]{3,4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
+CSS_COLOR = re.compile(r"--([A-Za-z0-9_-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\b")
+MAX_DEPTH = 5
+MAX_ENTRIES = 40000
+MAX_MARK_BYTES = 1_000_000
+
+
+def normalise(text):
+    return "".join(char for char in text.lower() if char.isalnum())
+
+
+def walk(root, budget):
+    """Files under root, skipping build output and hidden folders, bounded in depth and count."""
+    stack = [(root, 0)]
+    while stack:
+        folder, depth = stack.pop()
+        try:
+            entries = sorted(folder.iterdir())
+        except OSError:
+            continue
+        for entry in entries:
+            budget[0] -= 1
+            if budget[0] < 0:
+                return
+            if entry.is_symlink():
+                continue
+            if entry.is_dir():
+                if depth < MAX_DEPTH and entry.name not in SKIP and not entry.name.startswith("."):
+                    stack.append((entry, depth + 1))
+            elif entry.is_file():
+                yield entry
+
+
+FONT_NOISE = re.compile(r"^(?:latin|ext|cyrillic|greek|vietnamese|subset|variable|vf|italic|regular|normal|"
+                        r"thin|light|medium|semibold|bold|black|\d{3}|wght|wdth)$", re.I)
+
+
+def font_family(stem):
+    """`bodoni-moda-latin-500` → `Bodoni Moda`; `PretendardVariable` → `Pretendard`."""
+    words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", stem).replace("-", " ").replace("_", " ").split()
+    kept = [word for word in words if not FONT_NOISE.match(word)]
+    return " ".join(word[:1].upper() + word[1:] for word in kept) or stem
+
+
+def flatten(value, prefix=""):
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield from flatten(child, f"{prefix}.{key}" if prefix else str(key))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            yield from flatten(child, f"{prefix}.{index}")
+    else:
+        yield prefix, value
+
+
+def literal_colors(mapping):
+    return [{"name": name, "value": value.lower()} for name, value in flatten(mapping)
+            if isinstance(value, str) and HEX.match(value.strip())]
+
+
+def read_design(path):
+    record = {"path": str(path)}
+    text = path.read_text(encoding="utf-8", errors="replace")
+    match = re.match(r"\A---\s*\n(.*?)\n---\s*(?:\n|\Z)", text, re.S)
+    if not match:
+        record["note"] = "no YAML front matter; read the file"
+        return record
+    try:
+        data = yaml.safe_load(match[1])
+    except yaml.YAMLError as error:
+        record["note"] = f"front matter could not be parsed: {str(error).splitlines()[0]}"
+        return record
+    if not isinstance(data, dict):
+        record["note"] = "front matter is not a mapping"
+        return record
+    if isinstance(data.get("name"), str):
+        record["name"] = data["name"]
+    record["colors"] = literal_colors(data.get("colors", {}))
+    families = []
+    for name, value in flatten(data.get("typography", {})):
+        if name.endswith("fontFamily") and isinstance(value, str):
+            family = value.split(",")[0].strip().strip("'\"")
+            if family and family not in families:
+                families.append(family)
+    record["fonts"] = families
+    return record
+
+
+def read_tokens(path):
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if path.suffix == ".css":
+        colors = [{"name": name, "value": value.lower()} for name, value in CSS_COLOR.findall(text)]
+    else:
+        try:
+            colors = literal_colors(json.loads(text))
+        except json.JSONDecodeError:
+            return None
+    return {"path": str(path), "colors": colors} if colors else None
+
+
+def subfolders(folder):
+    try:
+        return sorted(p for p in folder.iterdir() if p.is_dir() and not p.is_symlink()
+                      and p.name not in SKIP and not p.name.startswith("."))
+    except OSError:
+        return []
+
+
+def candidates(project, tokens):
+    """Brand-named folders up to two levels below the project's parent and grandparent, never its ancestors."""
+    ancestors = {project, *project.parents}
+    found = []
+    for root in list(project.parents)[:2]:
+        for child in subfolders(root):
+            for folder in [child, *subfolders(child)]:
+                if folder not in ancestors and folder not in found and any(token in normalise(folder.name) for token in tokens):
+                    found.append(folder)
+    # A folder inside another candidate, or inside the project, is already scanned with it.
+    return [folder for folder in found
+            if project not in folder.parents and not any(other in folder.parents for other in found)]
+
+
+def scan(project, names):
+    budget = [MAX_ENTRIES]
+    roots = [project, *candidates(project, [normalise(name) for name in names])]
+    record = {"version": 1, "names": names, "project": str(project), "searched": [str(root) for root in roots],
+              "designs": [], "tokens": [], "marks": [], "fonts": [], "urls": [], "truncated": False}
+    seen_fonts = set()
+    for root in roots:
+        for path in walk(root, budget):
+            name, suffix = path.name, path.suffix.lower()
+            if name == "DESIGN.md":
+                record["designs"].append(read_design(path))
+            elif (suffix == ".json" and (name.startswith("tokens") or name.endswith(".tokens.json"))) or name == "tokens.css":
+                tokens = read_tokens(path)
+                if tokens:
+                    record["tokens"].append(tokens)
+            elif suffix in IMAGES and MARK.search(path.stem) and path.stat().st_size <= MAX_MARK_BYTES:
+                record["marks"].append({"path": str(path), "bytes": path.stat().st_size})
+            elif suffix in FONTS and normalise(font_family(path.stem)) not in seen_fonts:
+                seen_fonts.add(normalise(font_family(path.stem)))
+                record["fonts"].append({"path": str(path), "family": font_family(path.stem)})
+            elif name == "CNAME":
+                host = path.read_text(encoding="utf-8", errors="replace").strip().splitlines()[:1]
+                if host and re.fullmatch(r"[A-Za-z0-9.-]+\.[A-Za-z]{2,}", host[0]):
+                    record["urls"].append({"value": f"https://{host[0]}", "source": str(path)})
+            elif name == "package.json":
+                try:
+                    homepage = json.loads(path.read_text(encoding="utf-8")).get("homepage")
+                except (json.JSONDecodeError, AttributeError, UnicodeError):
+                    homepage = None
+                if isinstance(homepage, str) and re.match(r"^https?://", homepage) and not CODE_HOSTS.match(homepage):
+                    record["urls"].append({"value": homepage, "source": str(path)})
+    urls = {}
+    for url in record["urls"]:
+        urls.setdefault(url["value"].rstrip("/"), url)
+    record["urls"] = list(urls.values())
+    record["truncated"] = budget[0] < 0
+    record["found"] = bool(record["designs"] or record["tokens"] or record["marks"] or record["urls"])
+    return record
+
+
+def summary(record):
+    lines = [f"Brand sources for {', '.join(record['names'])}: {'found' if record['found'] else 'none found'}"]
+    for design in record["designs"]:
+        colors = ", ".join(f"{c['name']} {c['value']}" for c in design.get("colors", [])[:12])
+        lines.append(f"- DESIGN.md {design['path']}: {colors or design.get('note', 'no literal colours')}"
+                     + (f"; fonts {', '.join(design['fonts'])}" if design.get("fonts") else ""))
+    for tokens in record["tokens"]:
+        lines.append(f"- tokens {tokens['path']}: {len(tokens['colors'])} colours")
+    for mark in record["marks"][:12]:
+        lines.append(f"- mark {mark['path']}")
+    for url in record["urls"]:
+        lines.append(f"- site {url['value']} ({url['source']})")
+    if not record["found"]:
+        lines.append("- Nothing found. Ask the owner where the brand's site, logo, colours or design files are.")
+    if record["truncated"]:
+        lines.append("- The scan hit its file limit; name the brand repo with --project or a narrower path.")
+    lines.append("Searched: " + "; ".join(record["searched"]))
+    return "\n".join(lines)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--project", type=Path, required=True, help="the repo or folder being designed")
+    parser.add_argument("--name", action="append", required=True, help="brand or product name; repeat for other spellings")
+    parser.add_argument("--out", type=Path, required=True, help="brand.json beside the run's brief.md")
+    args = parser.parse_args()
+    project = args.project.expanduser().resolve()
+    if not project.is_dir():
+        parser.error(f"{project} is not a folder")
+    if any(len(normalise(name)) < 3 for name in args.name):
+        parser.error("each --name needs at least three letters or digits")
+    record = scan(project, list(dict.fromkeys(args.name)))
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(summary(record))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

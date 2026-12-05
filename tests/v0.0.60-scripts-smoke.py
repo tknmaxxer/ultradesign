@@ -130,14 +130,15 @@ class Scripts(unittest.TestCase):
         error_page = self.write("error.html", SCENE + "<script>console.error('fixture failure')</script>")
         self.cli("scene-qa", "--url", error_page.as_uri(), "--out", qa, "--seconds", ".1", expected=1)
         directions = {"recommended": "a", "directions": [
-            {"id": key, "name": name, "reasons": ["Fits the brief"], "coreRules": ["One focal point"],
-             "tiles": ["animation/end-390.png"], "screen": "animation/end-640.png",
+            {"id": key, "name": name, "brandRoot": "The name's meaning as a quiet scene", "reasons": ["Fits the brief"],
+             "coreRules": ["One focal point"], "tiles": ["animation/end-390.png"], "screen": "animation/end-640.png",
              "motion": {"video": "animation/animatic-390.mp4", "strip": "animation/strip-390.png"}}
             for key, name in [("a", "Quiet scene"), ("b", "Also considered")]]}
         board = self.root / "board/index.html"
         self.cli("stylescape-board", "--input", self.write("directions.json", directions), "--out", board)
         self.assertIn("Recommended direction", board.read_text())
         self.assertIn("Also explored", board.read_text())
+        self.assertIn("The name&#x27;s meaning as a quiet scene", board.read_text())
         manifest = json.loads((board.parent / "stylescape.json").read_text())
         for asset in manifest["assets"]:
             self.assertTrue((board.parent / asset["file"]).is_file())
@@ -148,6 +149,9 @@ class Scripts(unittest.TestCase):
             directions["directions"][1]["motion"] = motion
             self.cli("stylescape-board", "--input", self.write("directions.json", directions), "--out", board, expected=2)
         directions["directions"][1]["motion"] = {"excluded": "Short run reuses existing system motion"}
+        directions["directions"][1]["brandRoot"] = " "
+        self.cli("stylescape-board", "--input", self.write("directions.json", directions), "--out", board, expected=2)
+        directions["directions"][1]["brandRoot"] = "The fixed palette"
         directions["directions"][0]["screen"] = "https://example.com/a.png"
         self.cli("stylescape-board", "--input", self.write("directions.json", directions), "--out", board, expected=2)
 

@@ -30,7 +30,7 @@ Compare the high and low ratings that actually exist. Work through the axes in [
 
 Prove the hypotheses on the owner's real content, because a liked reference can be liked for its product, not its design.
 
-1. Take the brief's first screen with **real copy**. For each of the 3–4 strongest hypotheses, render a pair that changes **only that axis**: same copy, same everything else. Label `1a / 1b`, `2a / 2b`, …
+1. Take the brief's first screen with **real copy**, in the brand's fixed palette and type. Never build a pair on an axis the brief's Brand section fixes, and never write a rule that contradicts it: a reference liked for its colour does not override the brand. For each of the 3–4 strongest hypotheses, render a pair that changes **only that axis**: same copy, same everything else. Label `1a / 1b`, `2a / 2b`, …
 2. Run the craft checklist on every variant. A pair where one side is simply worse made teaches nothing; both sides must be competent.
 3. One board holds all pairs (up to 9 options): `scripts/taste-board --item 1a <url> --item 1b <url> … --out <run>/taste/p1`. Question: "줄마다 더 나은 쪽 하나씩 골라 주세요. 둘 다 별로면 '둘 다 별로'라고 적어 주세요." Resolve `picked` with the chosen IDs.
 4. **"둘 다 별로" or "다 별로"**: do not ask why. The axis was the wrong one, or both sides share a flaw. Render the next pair on a different axis, or a third option that removes the shared trait. Two to four rounds usually isolate it. Stop after four boards in this stage and write what you have, marking unresolved axes.

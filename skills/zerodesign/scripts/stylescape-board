@@ -5,9 +5,11 @@
 # ///
 """Build a self-contained offline stylescape board from local direction assets.
 
-Input: --input JSON: {"recommended":"id","directions":[{"id","name",
+Input: --input JSON: {"recommended":"id","directions":[{"id","name","brandRoot",
 "reasons":["..."],"coreRules":["..."],"tiles":["local.png"],
 "screen":"local.png","motion":{"video":"local.mp4","strip":"local.png"}}]}.
+brandRoot is one line on what the direction grows from in the brand (the name's
+meaning, an existing mark, the fixed palette or type), shown first on its card.
 Paths resolve beside input. Raster images (PNG/JPEG/WebP/GIF/AVIF) and
 MP4/WebM video only; remote URLs, HTML and SVG are rejected to keep it offline.
 Output: --out HTML, adjacent board-assets copies and stylescape.json manifest.
@@ -54,7 +56,7 @@ def main():
     for direction in directions:
         if not isinstance(direction, dict):
             raise ValueError("each direction must be an object")
-        for key in ("id", "name"):
+        for key in ("id", "name", "brandRoot"):
             if not isinstance(direction.get(key), str) or not direction[key].strip():
                 raise ValueError(f"direction requires {key}")
         if direction["id"] in ids:
@@ -78,7 +80,8 @@ def main():
         reasons = "".join(f"<li>{e(reason)}</li>" for reason in direction["reasons"])
         rules = "".join(f"<li>{e(rule)}</li>" for rule in direction["coreRules"])
         rendered[direction["id"]] = (direction["name"],
-            f'<h2>{e(direction["name"])}</h2><h3>Reasons</h3><ul>{reasons}</ul>'
+            f'<h2>{e(direction["name"])}</h2><h3>Brand root</h3><p>{e(direction["brandRoot"].strip())}</p>'
+            f'<h3>Reasons</h3><ul>{reasons}</ul>'
             f'<h3>Core rules</h3><ul>{rules}</ul><div class="tiles">{tiles}</div>'
             f'<h3>Representative screen</h3>{screen(asset(direction.get("screen")), "Representative screen")}'
             f'<h3>Motion sketch</h3>{sketch}')
