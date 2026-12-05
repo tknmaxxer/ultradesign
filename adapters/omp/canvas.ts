@@ -1,5 +1,7 @@
 import { isAbsolute } from "node:path";
-import { loadBoard, readRatingReceipt, serveBoard, type LocalBoard } from "../../skills/zerodesign/scripts/board-serve.mjs";
+import {
+  loadBoard, readRatingReceipt, serveBoard, type BoardShare, type LocalBoard,
+} from "../../skills/zerodesign/scripts/board-serve.mjs";
 import type { Board, CanvasFeedbackItem, RatingReceipt } from "./workflow";
 
 export function canvasBoard(path: string | undefined): LocalBoard {
@@ -27,9 +29,13 @@ interface Handlers {
   onFeedback(item: CanvasFeedbackItem): void;
 }
 
-/** One loopback server per board file for this session. */
-export function boardServers() {
+/**
+ * One server per board file for this session. `share` is resolved on the first board served,
+ * so a misconfigured share fails that tool call instead of extension load.
+ */
+export function boardServers(share: () => BoardShare | null) {
   const open = new Map<string, { readonly checkpoint: string | null; readonly url: string; close(): void }>();
+  let resolved: BoardShare | null | undefined;
   return {
     close() {
       for (const server of open.values()) server.close();
@@ -41,7 +47,8 @@ export function boardServers() {
       if (current?.checkpoint === handlers.checkpoint) return current.url;
       current?.close();
       open.delete(local.file);
-      const server = await serveBoard(local, handlers);
+      resolved ??= share();
+      const server = await serveBoard(local, { ...handlers, share: resolved });
       open.set(local.file, { checkpoint: handlers.checkpoint, ...server });
       return server.url;
     },

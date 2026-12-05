@@ -189,11 +189,13 @@ class BoardCanvas(unittest.TestCase):
             server.stdout.close()
             server.stderr.close()
 
-    def serve(self, board):
+    def serve(self, board, share_port=None):
+        env = {**os.environ, "ZERODESIGN_TAILNET_PORT": share_port} if share_port else {
+            key: value for key, value in os.environ.items() if key != "ZERODESIGN_TAILNET_PORT"}
         server = subprocess.Popen(["node", str(TOOLS / "board-serve.mjs"), str(board)],
-                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
         url = server.stdout.readline().strip()
-        self.assertTrue(url.startswith("http://127.0.0.1:"), server.stderr.read() if not url else url)
+        self.assertTrue(url.startswith("https://" if share_port else "http://127.0.0.1:"), server.stderr.read() if not url else url)
         return server, url
 
     def stop(self, server):
@@ -304,6 +306,41 @@ class BoardCanvas(unittest.TestCase):
         finally:
             page.close()
             self.stop(server)
+
+    @unittest.skipUnless(os.environ.get("ZD_TAILNET_TEST_PORT"), "set ZD_TAILNET_TEST_PORT to exercise the real tailnet share")
+    def test_phone_comments_through_tailnet_share(self):
+        folder = self.root / "phone"
+        folder.mkdir()
+        source = folder / "brief.md"
+        source.write_text("# 휴대폰 보드\n\n공유 주소로 연다.\n\n## 방문자\n\n원래 문장.\n", encoding="utf-8")
+        self.cli("brief-board.py", source, "--lang", "ko")
+        board = folder / "brief.html"
+        server, url = self.serve(board, os.environ["ZD_TAILNET_TEST_PORT"])
+        route = "/" + url.rstrip("/").rsplit("/", 1)[1]
+        routes = lambda: subprocess.run(["tailscale", "serve", "status", "--json"], capture_output=True, text=True,
+                                        check=True).stdout
+        context = self.browser.new_context(viewport={"width": 390, "height": 844}, is_mobile=True, has_touch=True)
+        page = context.new_page()
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            self.assertIn(route, routes())
+            self.open(page, url)
+            page.locator("#jump").select_option("section-1")
+            page.locator("#section-1 .card-comment").tap()
+            page.locator("#note-editor textarea").fill("휴대폰에서 보낸 의견")
+            page.locator("#note-editor button[type=submit]").tap()
+            expect(page.locator(".feedback-card .feedback-state")).to_have_text("답변 대기")
+            event = json.loads(server.stdout.readline())
+            self.assertEqual((event["card"], event["body"]), ("section-1", "휴대폰에서 보낸 의견"))
+            subprocess.run(["node", str(TOOLS / "board-feedback.mjs"), "reply", str(board), event["id"], "반영했습니다."],
+                           capture_output=True, text=True, check=True, timeout=10)
+            expect(page.locator(".feedback-card .feedback-reply p")).to_have_text("반영했습니다.")
+            self.assertEqual(errors, [])
+        finally:
+            context.close()
+            self.stop(server)
+        self.assertNotIn(route, routes())
 
     def test_palette_and_direction_use_same_canvas(self):
         palettes = self.root / "palettes.json"

@@ -41,7 +41,7 @@ OMP에서는 위처럼 말로 요청하면 시작합니다. 진행 중인 실행
 
 브리프·취향 평가·A/B 비교·팔레트·방향 보드는 동일한 흰색 무한 캔버스를 사용합니다. 빈 곳을 드래그해 화면을 이동하고 카드를 드래그해 배치를 바꾸거나 메모 카드를 추가합니다. 위치와 메모는 같은 브라우저의 같은 보드에 저장되며 에이전트에 전달되지 않습니다. 취향 보드의 평가 제출만 `ratings.json`에 기록되고, OMP는 해당 점수를 현재 체크포인트에도 기록합니다. 평가 제출은 게이트 승인이 아닙니다.
 
-에이전트가 준 로컬 보드 주소로 열면 카드마다 "의견" 버튼이 생깁니다. 보낸 의견은 해당 카드에 연결되어 에이전트에게 전달되고, 답변은 같은 의견 카드에 바로 표시됩니다. 에이전트가 보드를 수정하면 "다시 불러오기" 버튼이 나타나며, 배치와 메모와 의견은 그대로 유지됩니다. 의견은 선택이나 승인으로 기록되지 않습니다. 진행이나 선택은 지금처럼 채팅으로 답합니다.
+에이전트가 준 보드 주소로 열면 카드마다 "의견" 버튼이 생깁니다. 보낸 의견은 해당 카드에 연결되어 에이전트에게 전달되고, 답변은 같은 의견 카드에 바로 표시됩니다. 에이전트가 보드를 수정하면 "다시 불러오기" 버튼이 나타나며, 배치와 메모와 의견은 그대로 유지됩니다. 의견은 선택이나 승인으로 기록되지 않습니다. 진행이나 선택은 지금처럼 채팅으로 답합니다. `ZERODESIGN_TAILNET_PORT`(예: `8421`)를 설정하면 보드 주소가 tailnet 공유 주소가 되어 휴대폰에서도 의견과 평가를 보낼 수 있습니다.
 
 ```text
 /zd pick 3 7 12
@@ -79,9 +79,11 @@ scripts/originality-check --url http://127.0.0.1:4321/ --reference https://examp
 
 The Storybook template (`skills/zerodesign/assets/templates/storybook`) is the system stage's review surface. A2UI (`a2ui-validate`, `hierarchy-check`) remains for product screens. `animatic` and `scene-qa` need Playwright Chromium; `animatic` also needs `ffmpeg`. With the owner's permission, `reference-board --cdp http://127.0.0.1:9222` uses his logged-in Chrome; access stops are recorded, not bypassed. Keep boards and captures private.
 
-For OMP, pass the generated output directory as `board.ratingDirectory` and open the returned `ratingUrl`. Other hosts, including Codex, Antigravity and Claude Code, can run `node <skill-dir>/scripts/board-serve.mjs <board-directory>` and open its printed URL. Both are loopback-only and save `ratings.json`; OMP also records the submission in the active checkpoint. Other hosts read the receipt on the next turn rather than receiving a chat message. Keep the local URL private. A submission is not a taste-stage approval.
+For OMP, pass the generated output directory as `board.ratingDirectory` and open the returned `ratingUrl`. Other hosts, including Codex, Antigravity and Claude Code, can run `node <skill-dir>/scripts/board-serve.mjs <board-directory>` and open its printed URL. Both are loopback-only unless `ZERODESIGN_TAILNET_PORT` is set (below), and save `ratings.json`; OMP also records the submission in the active checkpoint. Other hosts read the receipt on the next turn rather than receiving a chat message. Keep the local URL private. A submission is not a taste-stage approval.
 
 Any canvas board can collect comments the same way. Serve it with `node <skill-dir>/scripts/board-serve.mjs <board.html | board-directory>` (OMP: `zerodesign_checkpoint action:"canvas"` with `canvas.path`, which returns `canvasUrl`). Each card gets a comment button; a comment is saved in `<board>.feedback.json` with the card's ID. OMP records it and starts an agent turn; other hosts watch the server's JSON output lines or run `node <skill-dir>/scripts/board-feedback.mjs list <board> --open`. The agent re-renders the board at the same path and answers with `board-feedback.mjs reply <board> <feedback-id> <reply>`, which writes `<board>.replies.json`. The open page shows the reply at once and offers to reload the revised board, keeping positions, notes and comments. Comments are not picks, ratings or approvals.
+
+To review from a phone, set `ZERODESIGN_TAILNET_PORT` to the HTTPS port of this machine's tailnet share (`tailscale serve`, tailnet only, never Funnel), for example `export ZERODESIGN_TAILNET_PORT=8421` in the environment OMP or the server starts from. Each served board is then routed on `https://<machine>.<tailnet>.ts.net:8421/<unguessable-id>/`, the returned URL points there, and the route is removed when the server stops. The server accepts a request only with the Host and Origin of the entry point it came through. A server killed without a signal (SIGKILL) leaves its route behind; remove it with `tailscale serve --https=<port> --set-path=/<id> off`.
 
 Brief, taste/contrast, palette and direction boards render from one [canvas template](skills/zerodesign/assets/templates/board.html). Each uses the same white dotted canvas, dark type, movable cards, image enlargement, fit and jump controls, and editable note cards. Drag empty space to pan; wheel or pinch to zoom. Card positions and notes persist in the same browser for the same board, including after it is re-rendered at the same path or served again, not across devices or in the Markdown/JSON source. Only the taste board's explicit rating submission writes `ratings.json`, and only a sent comment writes `<board>.feedback.json`; notes do not submit or approve anything. The renderer embeds its style, interaction code, mark and the needed glyphs from Noto Sans for Latin, Greek, Cyrillic, Korean, Japanese, simplified and traditional Chinese, Arabic, Devanagari, Thai, and Hebrew. Set `brief-board.py --lang` to the document language so it chooses the appropriate shared CJK glyphs. Unbundled glyphs, including newly typed ones, use the browser's fallback. Fonts come from the [pinned Google Fonts source](https://github.com/google/fonts/tree/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl) and ship with their [SIL Open Font License](skills/zerodesign/assets/fonts/OFL.txt).
 
@@ -95,7 +97,7 @@ bun run test:host
 node tests/visual-qa-smoke.mjs
 uv run --script tests/a2ui-tools-smoke.py
 uv run --script tests/board-canvas-smoke.py
-skills-ref validate skills/zerodesign
+uvx --from skills-ref agentskills validate skills/zerodesign
 git diff --check
 ```
 

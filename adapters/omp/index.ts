@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Type } from "@sinclair/typebox";
 import { refreshPayload } from "./payload";
-import type { LocalBoard } from "../../skills/zerodesign/scripts/board-serve.mjs";
+import { shareFromEnvironment, type LocalBoard } from "../../skills/zerodesign/scripts/board-serve.mjs";
 import { boardServers, canvasBoard, ratingBoard } from "./canvas";
 import {
   ask, boardOptionLimits, captureReply, complete, gateIds, openGate, openBoard, ownerCommand, pendingSummary, policy, portablePolicy,
@@ -50,7 +50,7 @@ export default function zerodesign(pi: Api): void {
   const portable = portablePolicy(readFileSync(new URL("../../skills/zerodesign/SKILL.md", import.meta.url), "utf8"));
   let state: State | undefined;
   let ownerRequest: string | undefined;
-  const servers = boardServers();
+  const servers = boardServers(() => shareFromEnvironment(process.env));
   const status = (ctx: Context) => ctx.ui.setStatus("zerodesign", state?.active
     ? `ZD ${state.mode}: ${state.pending ? `waiting for owner (${state.pending.gate?.id ?? state.pending.kind})` : state.stage}` : undefined);
   const persist = (next: State, ctx: Context) => {

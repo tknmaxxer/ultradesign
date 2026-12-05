@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { linkSync, lstatSync, readFileSync, realpathSync, renameSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -209,6 +210,38 @@ async function readJsonBody(req) {
   }
 }
 
+/**
+ * @typedef {object} BoardShare
+ * @property {string} origin Public origin the owner's devices open, e.g. https://host.tailnet.ts.net:8421.
+ * @property {(path: string, target: string) => void} publish Route `path` on the share to the loopback `target`.
+ * @property {(path: string) => void} unpublish Remove that route.
+ */
+
+/**
+ * This machine's tailnet HTTPS share (`tailscale serve`, tailnet only, never Funnel), one route per served board.
+ * @param {number} port
+ * @returns {BoardShare}
+ */
+export function tailnetShare(port) {
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("ZERODESIGN_TAILNET_PORT must be the HTTPS port of the tailnet share, e.g. 8421.");
+  }
+  const status = JSON.parse(execFileSync("tailscale", ["status", "--json"], { encoding: "utf8" }));
+  const name = status.Self?.DNSName?.replace(/\.$/, "");
+  if (status.BackendState !== "Running" || !name) throw new Error("Tailscale is not running and logged in; the board cannot be shared.");
+  const serve = (...args) => execFileSync("tailscale", ["serve", `--https=${port}`, ...args], { stdio: ["ignore", "ignore", "pipe"] });
+  return {
+    origin: port === 443 ? `https://${name}` : `https://${name}:${port}`,
+    publish: (path, target) => serve("--bg", `--set-path=${path}`, target),
+    unpublish: path => serve(`--set-path=${path}`, "off"),
+  };
+}
+
+/** Sharing is opt-in per machine: set ZERODESIGN_TAILNET_PORT to the tailnet share's HTTPS port. */
+export function shareFromEnvironment(env = process.env) {
+  return env.ZERODESIGN_TAILNET_PORT ? tailnetShare(Number(env.ZERODESIGN_TAILNET_PORT)) : null;
+}
+
 /** A stable port per board keeps the same browser origin, and so its local notes and positions, across restarts. */
 function preferredPort(id) {
   return 20000 + createHash("sha256").update(id).digest().readUInt32BE(0) % 20000;
@@ -226,14 +259,18 @@ function listen(server, port) {
 }
 
 /**
- * Serve one board on loopback under an unguessable path. Ratings are accepted only on a rating board;
- * feedback is accepted on any card of any board and is never a pick, rating or approval.
+ * Serve one board on loopback under an unguessable path, and on `share` when given. Ratings are accepted only on
+ * a rating board; feedback is accepted on any card of any board and is never a pick, rating or approval.
+ * @param {LocalBoard} board
+ * @param {{checkpoint?: string | null, accepts?: () => boolean, onRating?: (receipt: object) => void,
+ *   onFeedback?: (item: object) => void, share?: BoardShare | null}} [options]
  */
 export async function serveBoard(board, {
-  checkpoint = null, accepts = () => true, onRating = () => {}, onFeedback = () => {},
+  checkpoint = null, accepts = () => true, onRating = () => {}, onFeedback = () => {}, share = null,
 } = {}) {
   const canvasHash = createHash("sha256").update(plainFile(canvas)).digest("base64");
   const prefix = `/${randomUUID()}/`;
+  const shareHost = share && new URL(share.origin).host;
   const listeners = new Set();
   let origin;
   let closed = false;
@@ -247,7 +284,9 @@ export async function serveBoard(board, {
       res.writeHead(code, headers(type));
       res.end(body);
     };
-    if (closed || req.headers.host !== origin.slice(7) || !req.url?.startsWith(prefix)) return send(404);
+    // A request arrives directly on loopback or through the share proxy, which keeps the public Host.
+    const entry = req.headers.host === origin.slice(7) ? origin : share && req.headers.host === shareHost ? share.origin : null;
+    if (closed || !entry || !req.url?.startsWith(prefix)) return send(404);
     const path = req.url.slice(prefix.length);
     try {
       if (req.method === "GET") {
@@ -271,7 +310,7 @@ export async function serveBoard(board, {
         return file ? send(200, plainFile(file[0]), file[1]) : send(404);
       }
       if (req.method !== "POST" || !(path === "feedback" || (board.rating && path === "ratings"))) return send(404);
-      if (req.headers.origin !== origin || req.headers["content-type"] !== "application/json") return send(403);
+      if (req.headers.origin !== entry || req.headers["content-type"] !== "application/json") return send(403);
       const body = await readJsonBody(req);
       if (body.tooLarge) return send(413);
       if (path === "feedback") {
@@ -327,14 +366,36 @@ export async function serveBoard(board, {
     await listen(server, 0);
   }
   origin = `http://${host}:${server.address().port}`;
+  const shutdown = () => {
+    closed = true;
+    clearTimeout(timer);
+    watcher.close();
+    server.close();
+    server.closeAllConnections();
+  };
+  // The share route reuses the unguessable path, so a shared URL is as private as the loopback one.
+  const route = prefix.slice(0, -1);
+  if (share) {
+    try {
+      share.publish(route, `${origin}${route}`);
+    } catch (error) {
+      shutdown();
+      throw error;
+    }
+  }
   return {
-    url: `${origin}${prefix}`,
+    /** The URL to give the owner: the share when sharing, otherwise loopback. */
+    url: `${share ? share.origin : origin}${prefix}`,
+    localUrl: `${origin}${prefix}`,
     close() {
-      closed = true;
-      clearTimeout(timer);
-      watcher.close();
-      server.close();
-      server.closeAllConnections();
+      if (closed) return;
+      shutdown();
+      if (!share) return;
+      try {
+        share.unpublish(route);
+      } catch (error) {
+        console.error(`board-serve: could not remove the share route ${route}: ${error.message}`);
+      }
     },
   };
 }
@@ -342,14 +403,22 @@ export async function serveBoard(board, {
 if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
   const path = process.argv[2];
   if (!path || process.argv.length !== 3) {
-    console.error("Usage: node board-serve.mjs <board.html | board-directory>");
+    console.error("Usage: [ZERODESIGN_TAILNET_PORT=<https-port>] node board-serve.mjs <board.html | board-directory>");
     process.exitCode = 2;
   } else {
     const board = loadBoard(resolve(path));
-    const { url } = await serveBoard(board, {
+    const served = await serveBoard(board, {
+      share: shareFromEnvironment(),
       // One JSON line per comment lets a host that watches this process's output react to it.
       onFeedback: item => console.log(JSON.stringify({ event: "feedback", board: board.file, ...item })),
     });
-    console.log(url);
+    // Remove the share route when the service is stopped.
+    for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+      process.once(signal, () => {
+        served.close();
+        process.exit(0);
+      });
+    }
+    console.log(served.url);
   }
 }
