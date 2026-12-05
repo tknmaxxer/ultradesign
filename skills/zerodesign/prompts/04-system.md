@@ -25,18 +25,23 @@ Git-init it, mirror the site repo's package manager and runtime, and add `"<proj
 
 ## Steps
 
-1. **`DESIGN.md`** in the [Google Labs design.md](https://github.com/google-labs-code/design.md) format from the [template](../assets/templates/design-contract.md). Sections, as in Horon: experience (visitor, task, direction in one paragraph) · foundations (colour roles in a primitive → semantic layer, spacing scale on a 4px grid, radius, elevation) · typography and assets (families with licences and subsets, a named type scale with size / line-height / tracking / weight per platform width, imagery rules) · components and states · layout (grid, containers, breakpoints as rules) · content and locales (voice, line length, per-language rules such as Korean `word-break: keep-all`) · motion (durations, easings, named behaviours, reduced-motion substitutes) · governance (who changes what, how). Values come from the approved direction and the brand; each rule that came from `taste.md` cites it. Compute and state contrast ratios for every text/background pair.
+1. **`DESIGN.md`** in the [Google Labs design.md](https://github.com/google-labs-code/design.md) format, starting from the [contract template](../assets/templates/design-contract.md) and keeping its sections. Values come from the brand the brief recorded and the approved direction, never invented.
+   - **Tokens:** literal colours only in `colors.palette`; every other colour is a role named by job (`primary`, `onPrimary`, `text`, `surface`, `stroke`, …) that points at the palette. Type levels carry `fontFamily`, `fontSize`, `fontWeight`, `lineHeight` and `letterSpacing`. `components.*` binds roles to parts with `backgroundColor`/`textColor` pairs for every main surface and action, so contrast is checked, never stated.
+   - **Decisions:** `### Taste rules` gives every taste and direction rule its status (`confirmed`, `superseded by <decision>`, `open`); `### Revisions` records every value an owner gate changed (date, owner's words, before → after, derivation). Copy the approval artifacts a rule cites (palette notes, animatic) into the repo so the citation resolves.
+   - **Prose:** a countable claim (ratio, character count, contrast, duration) is checked or left out. Motion rows state enter and exit. `## Do's and Don'ts` names at least three refusals with what motivated each.
+   - **States:** `### State matrix` is the only source of states, with a row for every component and full story IDs. Every `a11y: { test: 'todo' }` story is listed under `### Accessibility exceptions` with its reason.
 2. **Generate and lint** with the installed skill's scripts:
 
    ```sh
    uv run --script <skill>/scripts/design-tokens DESIGN.md --out generated/tokens.css --ts generated/tokens.ts --catalog generated/catalog.generated.json
    uv run --script <skill>/scripts/design-lint DESIGN.md
+   uv run --script <skill>/scripts/design-check .   # after storybook build
    ```
 
-   Wire the same commands into `package.json` (`tokens`, `tokens:check`).
+   Wire the same commands into `package.json` (`tokens`, `tokens:check`, `design:check`); `verify` runs `design:check` after `build-storybook`. `design-check` fails when the contract and the repo disagree: palette reach-throughs, incomplete type levels, a component pair under 4.5:1, a missing section or decision table, a state without its story, a component without a matrix row, an unlisted a11y opt-out.
 3. **Components.** Only what the brief's page needs: inventory it from the direction's screens. Each takes its values from `generated/tokens.css` custom properties. Document purpose, when not to use it, content bounds, keyboard and focus. States limited to the reachable ones.
 4. **Storybook.** Follow the [Storybook template](../assets/templates/storybook/README.md) (versions, addons, Vitest project). Foundations as MDX reading `generated/catalog.json`: colour roles with computed contrast, the type scale in real copy in every site language (including poster/typographic roles), space and radius, motion tokens and named behaviours, imagery rules with the current images. Components: every reachable state as its own story, hover/focus/feedback driven by `play` with real events, a stress story (long words, long Korean lines, empty values, missing image). Pages: one story per sitemap page at full length, so the owner reviews pages, not only parts.
-5. **Tests**: generated files match `DESIGN.md` (`--check`); no hex/rgb/hsl, raw `px` font sizes or font-family names outside `DESIGN.md` and `generated/` (prove the check fails on a planted literal); `vitest run --project=storybook` passes render, `play` and a11y (`a11y.test: 'error'`) for every story; `storybook build` succeeds. Install the [guard](../assets/templates/guard/README.md) where its stack fits.
+5. **Tests**: `design-check` passes; generated files match `DESIGN.md` (`--check`); no hex/rgb/hsl, raw `px` font sizes or font-family names outside `DESIGN.md` and `generated/` (prove the check fails on a planted literal); `vitest run --project=storybook` passes render, `play` and a11y (`a11y.test: 'error'`) for every story; `storybook build` succeeds. Install the [guard](../assets/templates/guard/README.md) where its stack fits.
 6. **`llms.txt`** listing read order (`AGENTS.md` → `DESIGN.md` → `taste.md` → components) and one line per file. `AGENTS.md` states that pages never define values and how to add one (edit `DESIGN.md`, regenerate, rebuild Storybook).
 7. **Check** the built Storybook (foundations, component stories, page stories) with the [craft checklist](../references/craft.md) and `visual-qa.py` at 390 and 1440. Serve `storybook-static/` on the share and verify its `iframe.html` and `index.json` load there.
 8. **Gate `system`.** Storybook link, page stories at phone and desktop.
@@ -47,4 +52,4 @@ Git-init it, mirror the site repo's package manager and runtime, and add `"<proj
 
 Short depth skips this stage; the brief names the approved repo and revision.
 
-Done when Storybook shows every token, reachable state and sitemap page, the tests pass, and the owner approved it.
+Done when Storybook shows every token, reachable state and sitemap page, `design-check` and the tests pass, and the owner approved it.

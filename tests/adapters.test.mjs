@@ -28,7 +28,7 @@ for (const host of hosts) {
       'prompts/01-brief.md', 'prompts/02-taste.md', 'prompts/03-direction.md',
       'prompts/04-system.md', 'prompts/05-page.md', 'prompts/06-polish.md',
       'references/asking.md', 'references/craft.md', 'references/roles.md',
-      'scripts/reference-board', 'scripts/palette-board', 'scripts/design-tokens', 'scripts/design-lint',
+      'scripts/reference-board', 'scripts/palette-board', 'scripts/design-tokens', 'scripts/design-lint', 'scripts/design-check',
       'scripts/a2ui-validate', 'scripts/hierarchy-check', 'scripts/screen-map',
       'scripts/stylescape-board', 'scripts/animatic', 'scripts/text-only-lint', 'scripts/originality-check',
       'scripts/scene-qa', 'scripts/visual_tools.py', 'scripts/board-serve.mjs', 'scripts/board-feedback.mjs', 'scripts/taste-board-ratings.js',

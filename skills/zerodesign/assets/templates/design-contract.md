@@ -1,25 +1,62 @@
 ---
 name: System specimen
 version: alpha
+description: Working specimen of the ZeroDesign contract. Replace every value with the approved direction's.
 colors:
-  canvas: "#f7f8fa"
-  surface: "#ffffff"
-  text: "#182333"
-  muted: "#48576b"
-  action: "#174ea6"
-  onAction: "#ffffff"
-  error: "#a51d2d"
+  # Primitive layer: the only literal colours in the repo. Screens and components never use it directly.
+  palette:
+    paper: "#ffffff"
+    mist: "#f7f8fa"
+    ink: "#182333"
+    slate: "#48576b"
+    line: "#8a94a3"
+    cobalt: "#174ea6"
+    cobaltDeep: "#123c80"
+    rust: "#a51d2d"
+  # Semantic layer: roles named for their job. Every role points at the palette.
+  canvas: "{colors.palette.mist}"
+  surface: "{colors.palette.paper}"
+  text: "{colors.palette.ink}"
+  muted: "{colors.palette.slate}"
+  stroke: "{colors.palette.line}"
+  primary: "{colors.palette.cobalt}"
+  primaryPressed: "{colors.palette.cobaltDeep}"
+  onPrimary: "{colors.palette.paper}"
+  error: "{colors.palette.rust}"
 typography:
+  display:
+    fontFamily: system-ui, sans-serif
+    fontSize: 2.5rem
+    fontWeight: 700
+    lineHeight: 1.1
+    letterSpacing: -0.02em
+  title:
+    fontFamily: system-ui, sans-serif
+    fontSize: 1.5rem
+    fontWeight: 650
+    lineHeight: 1.25
+    letterSpacing: -0.01em
   body:
     fontFamily: system-ui, sans-serif
-    fontSize: 16px
+    fontSize: 1rem
+    fontWeight: 400
     lineHeight: 1.5
+    letterSpacing: 0em
+  label:
+    fontFamily: system-ui, sans-serif
+    fontSize: 0.875rem
+    fontWeight: 600
+    lineHeight: 1.3
+    letterSpacing: 0em
 spacing:
-  small: 0.5rem
-  medium: 1rem
-  large: 1.5rem
+  xs: 0.25rem
+  sm: 0.5rem
+  md: 1rem
+  lg: 1.5rem
+  xl: 2.5rem
 rounded:
   control: 0.5rem
+  card: 0.75rem
 motion:
   duration:
     instant: 70ms
@@ -37,116 +74,168 @@ motion:
       standard: cubic-bezier(0.4, 0.14, 0.3, 1)
       entrance: cubic-bezier(0, 0, 0.3, 1)
       exit: cubic-bezier(0.4, 0.14, 1, 1)
+# Component tokens bind roles to parts. Every text-on-background pair here is contrast-checked.
+components:
+  button-primary:
+    backgroundColor: "{colors.primary}"
+    textColor: "{colors.onPrimary}"
+    typography: "{typography.label}"
+    rounded: "{rounded.control}"
+    padding: 0.75rem
+  button-primary-pressed:
+    backgroundColor: "{colors.primaryPressed}"
+    textColor: "{colors.onPrimary}"
+  field:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.control}"
+  card:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.text}"
+    rounded: "{rounded.card}"
+  field-error:
+    backgroundColor: "{colors.surface}"
+    textColor: "{colors.error}"
+    typography: "{typography.label}"
+  divider:
+    backgroundColor: "{colors.stroke}"
+    height: 1px
+  page:
+    backgroundColor: "{colors.canvas}"
+    textColor: "{colors.muted}"
 ---
 # Design contract (DESIGN.md)
 
-Copy this file to `DESIGN.md` and derive its values and rules from the approved
-direction in the [system stage](../../prompts/04-system.md). The front matter is
-a working specimen, not an approved brand. Keep values here; generate CSS,
-TypeScript and the catalog with `design-tokens`. "Story" below means the
-specimen entry that renders the state (a Storybook story in apps that use one).
-Each rule that came from `taste.md` cites its rule ID (T1, D2, …).
+Copy this file to `DESIGN.md` and derive every value and rule from the approved direction in the [system stage](../../prompts/04-system.md). The front matter is a working specimen, not an approved brand. Values live only here; `design-tokens` generates CSS, TypeScript and the catalog, and `design-check` fails the build when this contract and the repo disagree. "Story" means the Storybook story that renders the state.
 
-## Task and direction
+Rules for the prose:
+
+- Every countable claim (a ratio, a character count, a contrast, a duration) is either checked by `design-check` or a test, or left out. A number nobody can satisfy teaches agents to ignore the prose.
+- Each rule that came from `taste.md` cites its rule ID (T1, D2, …), and that ID's status is current in [Taste rules](#taste-rules).
+- Name values by job (`primary`, `muted`), never by appearance (`blue`, `grey2`), except in `colors.palette`.
+
+## Overview
 
 - Audience / task / completion:
 - Route and adjacent surfaces:
-- Scope / existing-system migration boundary:
+- The approved direction in one paragraph, and what it grows from in the brand (`brandRoot`):
 - Primary action and first-glance priority:
-- Selected pattern notes and adaptation decisions:
+
+### Taste rules
+
+Every rule from `taste.md` and the direction gate. Status is `confirmed`, `superseded by <decision>` or `open`; a superseded rule is never cited as a reason.
+
+| Rule | Status | Evidence |
+| --- | --- | --- |
+| T1 | confirmed | taste board P1, pick 2a |
+
+### Revisions
+
+Every value an owner gate changed after the direction was approved, so no value is unexplained.
+
+| Date | Gate and owner's words | Before → after | Derivation |
+| --- | --- | --- | --- |
+| 2026-01-01 | system: "카드 모서리가 너무 둥글어" | `rounded.card` 1rem → 0.75rem | snapped to the 4px grid |
+
+## Colors
+
+Two layers. `colors.palette` holds the only literal colours; every other colour is a role that points at it. Screens and components use roles (`var(--color-text)`); `primary` is the key colour of the main action, as design.md expects. Never `var(--color-palette-*)`. A new need gets a new role, not a palette reach-through.
+
+| Role | Job | Pairs with (min contrast) |
+| --- | --- | --- |
+| text | body copy on `surface` and `canvas` | surface 4.5:1 |
+| stroke | control borders and dividers that define a shape | surface 3:1 |
+
+## Typography
+
+Named levels with family, size, weight, line height and tracking. Adjacent levels differ visibly; display tracking tightens. Per-width changes are a nested group or a `clamp()` size, stated here with the widths.
+
+- Families, licences, subsets and the language each covers:
+- Measure (line length) per text role:
+- Per-language rules (e.g. Korean `word-break: keep-all`):
 
 ## Layout
 
 | Width or transition | Region order / alignment | Reflow or density change | Primary action location | Observable acceptance |
 | --- | --- | --- | --- | --- |
 
-## System
+- Spacing increment (4px grid), containers, gutters and edges:
+- Density targets per width (row height, visible items):
 
-| Role (color, type, spacing, radius, elevation, motion) | Token reference | Use | Existing/new or justified exception |
-| --- | --- | --- | --- |
+## Elevation & Depth
 
-- Spacing increment, scope and exceptions:
-- Surface, divider and grouping rules:
-- Alignment grid (bounds, tracks, gutters, edges or baselines):
-- Type roles (family, size / weight / line-height, responsive changes):
-- Density targets per width (row height, line length or visible content):
+Shadows and surface layering live in `components.*` tokens; name which surfaces lift, by how much, and when.
 
-## Component contract (repeat)
+## Shapes
 
-**Name / responsibility / existing primitive or implementation path:**
+Radius roles (`rounded.*`) and which parts use which. Nested radii shrink by the padding between them.
+
+## Motion & Micro-interaction
+
+The six `motion.duration.*` tokens are the only duration scale. `motion.easing.productive.*` serves frequent task feedback; `motion.easing.expressive.*` serves the one or two signature sequences. Repeated daily interactions stay below 150 ms; exits are faster than entrances. One focal point at a time; stagger by reading hierarchy. Reduced motion keeps every piece of information and the task without spatial travel.
+
+Name two or three behaviours from the brand idea. Each row states both directions: what opens must say how it closes.
+
+| Named behaviour | Brand idea / user effect | Enter: trigger, duration, easing | Exit: trigger, duration, easing | Interruption | Reduced-motion substitute | Story / animatic |
+| --- | --- | --- | --- | --- | --- | --- |
+
+## Voice & Content Strategy
+
+- Voice, casing and punctuation in UI copy, per site language:
+- Content bounds: longest title, empty values, missing images:
+- Facts come from the brief only; nothing invented.
+
+## Components
+
+Only what the brief's pages need, inventoried from the approved direction's screens. Each component takes values from `generated/tokens.css` and lives in `src/components/`.
+
+**Name / responsibility:** (repeat per component)
 
 - When to use / when not to use:
-- Source type/API link and Storybook docs link (do not copy prop signatures):
-- Supported composition and extension points:
-
-| Data requirement | Source of data | Content bounds or missing value | State owner |
-| --- | --- | --- | --- |
-
-| Slot or region | Tokens, hierarchy and alignment | Responsive behavior |
-| --- | --- | --- |
-
-| Variant or state | Trigger / behavior | Visual and accessible feedback | Check and condition |
-| --- | --- | --- | --- |
-
+- Slots, variants and combinations that are not allowed:
 - Keyboard, focus and semantics:
 - Motion trigger and reduced-motion outcome:
-- Example fixture and route/story:
 
-## Shared change ownership
+### State matrix
 
-- Lead responsible for token and component changes:
-- Affected components, patterns and routes:
-- Reuse, extend or keep product-local, with the task that requires it:
-- Migration of existing consumers and removal of obsolete uses:
-- Linked story/test evidence and owner decision:
+The matrix is the source of truth for states; a story never introduces a state the matrix does not list. Every component in `src/components/` has a row (folders starting with `_` are private parts). A cell is `n/a`, `not reachable` (with the reason), `via <Child>` when a child component's row owns the state, or a reachable state. A reachable state needs a story whose ID contains that state's word (`hover`, `focus`, `disabled`, `loading`, `empty`, `error` or `recover`, `permission`), or names its story ID in the cell. Write full story IDs in backticks; `--shorthand` is not an ID.
 
-## Verification matrix
+| Component | Normal | Hover | Focus | Disabled | Loading | Empty | Error / recovery | Permission | Story IDs |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Button | primary, secondary | yes | yes | yes | n/a | n/a | n/a | n/a | `components-button--primary`, `components-button--hover`, `components-button--focus`, `components-button--disabled` |
 
-| Flow or decision | Setup, viewport and input | Expected result | Evidence to collect |
+### Accessibility exceptions
+
+Every story with `a11y: { test: 'todo' }` or `'off'` is listed here with the reason and the date it will be fixed; anything unlisted fails `design-check`. Write "None." when there are none.
+
+| Story file | Export | Reason | Fix by |
 | --- | --- | --- | --- |
 
-## State matrix
+## Do's and Don'ts
 
-Record every reachable component and section state. A state that cannot occur
-gets a reason, not a dummy story. Each reachable state links to its own Storybook
-story; core-task stories include a `play` function and recovery assertions.
+At least three named refusals, each with the reference or decision that motivated it.
 
-| Component / section | Normal | Hover | Focus | Disabled | Loading | Empty | Error / recovery | Permission | Story IDs |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+- Don't use glass, glow blobs or gradient text (taste T3: owner disliked both glass candidates).
+- Don't reach into `colors.palette` from components; add a role.
+- Don't add a value outside this file; regenerate instead.
+- Do keep one primary action per screen.
 
-## Imagery rules
+## Imagery
 
 - Role per section: image, scene, product UI, illustration, data or deliberate typography.
 - Subject, medium, lighting and grading derived from the approved direction:
 - Desktop/mobile crop, focal point, aspect ratio and text-safe area:
 - Alternative text, decorative treatment and loading priority:
 - Asset IDs and source/licence/prompt/model provenance in `assets.json`:
-- Fallback image and its accessible equivalent when video or WebGL is unavailable:
 
-## Motion language
+## Verification
 
-The six `motion.duration.*` tokens above are the only duration scale.
-`motion.easing.productive.*` serves frequent task feedback;
-`motion.easing.expressive.*` serves the one or two signature sequences.
-Convert generated milliseconds to seconds at the library boundary when needed.
-Keep repeated daily interactions below 150 ms and exits faster than entrances.
-
-Choreograph one focal point at a time. Stagger by reading hierarchy, not DOM
-order. State the trigger, interruption/reversal behavior, focus continuity,
-touch/mobile behavior and completion event for every sequence. Reduced motion
-must preserve information and task completion without spatial travel.
-
-Name two or three behaviours from the brand idea. For each, record a concrete
-reduced-motion substitute and link its Storybook specimen and approved animatic.
-
-| Named brand behaviour | Brand idea / user effect | Trigger and duration/easing tokens | Choreography and interruption | Reduced-motion substitute | Specimen / animatic |
-| --- | --- | --- | --- | --- | --- |
+| Flow or decision | Setup, viewport and input | Expected result | Evidence to collect |
+| --- | --- | --- | --- |
 
 ## Scene budget
 
-Use real-time 3D only when interaction or a changing viewpoint needs it.
-Record the target device before implementation; software-rendered lab FPS is
-not device evidence. Keep primary content and actions usable without WebGL.
+Use real-time 3D only when interaction or a changing viewpoint needs it. Record the target device before implementation; software-rendered lab FPS is not device evidence. Keep primary content and actions usable without WebGL.
 
 | Scene / asset ID | Target device and browser | FPS floor | Maximum texture size | Fallback image / alt | Load budget | Lab evidence | Device evidence |
 | --- | --- | --- | --- | --- | --- | --- | --- |

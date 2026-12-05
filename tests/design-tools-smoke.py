@@ -103,6 +103,74 @@ class DesignTools(unittest.TestCase):
         self.run_cli("brief-board.py", run / "brief.md", "--lang", "en", expected=2)
         self.run_cli("brand-scan", "--project", project, "--name", "ab", "--out", run / "brand.json", expected=2)
 
+    def design_repo(self):
+        """A minimal design repo built from the contract template, with a built Storybook index."""
+        repo = self.root / "design-repo"
+        (repo / "src/components/Button").mkdir(parents=True)
+        (repo / "src/components/_lib").mkdir()
+        (repo / "stories/components").mkdir(parents=True)
+        (repo / "storybook-static").mkdir()
+        shutil.copyfile(ROOT / "skills/zerodesign/assets/templates/design-contract.md", repo / "DESIGN.md")
+        (repo / "src/components/Button/Button.tsx").write_text("export function Button() { return null }\n")
+        (repo / "src/components/_lib/Measure.tsx").write_text("export function Measure() { return null }\n")
+        (repo / "stories/components/Button.stories.tsx").write_text("export default {}\nexport const Primary = {}\n")
+        stories = ["primary", "hover", "focus", "disabled"]
+        (repo / "storybook-static/index.json").write_text(json.dumps(
+            {"v": 5, "entries": {f"components-button--{name}": {"id": f"components-button--{name}"} for name in stories}}))
+        return repo
+
+    def check(self, repo, expected):
+        result = self.run_cli("design-check", repo, "--json", expected=expected)
+        return [(item["rule"], item["message"]) for item in json.loads(result.stdout)["findings"]]
+
+    def test_design_check_passes_the_template_and_compiles_it(self):
+        repo = self.design_repo()
+        self.assertEqual(self.check(repo, 0), [])
+        self.run_cli("design-tokens", repo / "DESIGN.md", "--out", repo / "tokens.css", "--catalog", repo / "catalog.json")
+        self.assertIn("--component-button-primary-text-color: var(--color-on-primary);", (repo / "tokens.css").read_text())
+
+    def test_design_check_catches_the_cataly_contract_gaps(self):
+        repo = self.design_repo()
+        design = repo / "DESIGN.md"
+        source = design.read_text()
+        edits = {
+            # A literal colour beside the palette, and a component reaching into the palette.
+            '  error: "{colors.palette.rust}"': '  error: "{colors.palette.rust}"\n  glow: "#ff5b78"',
+            '    textColor: "{colors.muted}"': '    textColor: "{colors.stroke}"',
+            '    textColor: "{colors.text}"\n    rounded: "{rounded.card}"': '    textColor: "{colors.palette.ink}"\n    rounded: "{rounded.card}"',
+            # A type level missing its weight, and a non-design.md key.
+            "    fontSize: 0.875rem\n    fontWeight: 600": "    fontSize: 0.875rem\n    size: 14px",
+            # A focus state claimed without its story, and a shorthand ID.
+            "`components-button--focus`, ": "`--focus`, ",
+            "| T1 | confirmed |": "| T1 | maybe |",
+            "| 2026-01-01 | system: \"카드 모서리가 너무 둥글어\" | `rounded.card` 1rem → 0.75rem |": "| 2026-01-01 | system | 1rem |",
+            "- Don't add a value outside this file; regenerate instead.\n": "",
+            "## Shapes": "## Shape",
+        }
+        for old, new in edits.items():
+            self.assertIn(old, source)
+            source = source.replace(old, new, 1)
+        design.write_text(source)
+        (repo / "src/components/Card.tsx").write_text("export function Card() { return null }\n")
+        (repo / "stories/components/Button.stories.tsx").write_text(
+            "export default {}\nexport const Primary = {}\nexport const Flow = { parameters: { a11y: { test: 'todo' } } }\n")
+        findings = self.check(repo, 1)
+        rules = {rule for rule, _ in findings}
+        self.assertEqual(rules, {"colors", "typography", "contrast", "sections", "taste", "revisions", "refusals", "states", "a11y"})
+        messages = "\n".join(message for _, message in findings)
+        for expected in ["glow", "components.card.textColor uses {colors.palette.ink}", "typography.label uses size",
+                         "typography.label lacks fontWeight", "components.page: #8a94a3 on #f7f8fa is", "## Shapes",
+                         "T1: status", "'--focus' is not a full story ID", "Focus is 'yes' but no story",
+                         "component Card has no State matrix row", "Flow sets a11y test todo", "names 2 refusals"]:
+            self.assertIn(expected, messages)
+        self.assertNotIn("Measure", messages)
+        # Listing the opt-out with a reason clears it.
+        design.write_text(design.read_text().replace("| --- | --- | --- | --- |\n\n## Do's",
+                                                     "| --- | --- | --- | --- |\n| Button.stories.tsx | Flow | focus trap under review | 2026-02-01 |\n\n## Do's"))
+        self.assertNotIn("a11y", {rule for rule, _ in self.check(repo, 1)})
+        (repo / "storybook-static/index.json").unlink()
+        self.assertIn("build Storybook", "\n".join(message for _, message in self.check(repo, 1)))
+
     def test_nested_chain_composite_and_virtual_leaf_are_emitted(self):
         self.generate("""colors:
   neutral:
