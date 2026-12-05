@@ -159,14 +159,36 @@ class A2uiTools(unittest.TestCase):
                  "asset": "handoff-preview", "motion": "None", "visualRole": "product-ui",
                  "states": ["normal", "failure"], "responsive": "Stack below 768px",
                  "principles": ["Lead with the next action"]}
+        sheet = {**table, "id": "confirm_sheet", "order": 3, "title": "Confirm sheet"}
+        settings = {**table, "id": "settings", "order": 4, "title": "Settings"}
+        flow = {"id": "handoff", "task": "Take over the night shift", "start": "Handoff push", "maxActions": 2,
+                "steps": [{"screen": "handoff", "action": "Open the retry"}, {"screen": "confirm_sheet", "action": "Confirm"}]}
+        app = {"page": "product", "sections": [table, sheet, settings], "flows": [flow]}
         board = self.root / "map" / "index.html"
-        self.run_cli("screen-map", self.write("handoff.json", {"page": "product", "sections": [table]}), "--out", board)
+        out = self.run_cli("screen-map", self.write("handoff.json", app), "--out", board)
+        self.assertIn("no task flow reaches settings", out)
         text = board.read_text()
         self.assertIn("P1", text)
         self.assertIn("Recheck", json.dumps(SCREEN))
         self.assertIn("handoff-preview", text)
         self.assertIn("Stack below 768px", text)
-        self.assertTrue((board.parent / "composition.json").is_file())
+        for shown in ("Task flows", "Take over the night shift", "Starts from: Handoff push", "2 action(s) of 2 allowed",
+                      '<a href="#s2">Confirm sheet</a>: Confirm', "No task flow reaches: Settings"):
+            self.assertIn(shown, text)
+        self.assertEqual(json.loads((board.parent / "composition.json").read_text())["flows"], [flow])
+        broken = {
+            "needs flows": {"flows": []},
+            "steps on unknown screen 'gone'": {"flows": [{**flow, "steps": [{"screen": "gone", "action": "Tap"}]}]},
+            "takes 3 actions; the brief allows 2": {"flows": [{**flow, "steps": flow["steps"] + flow["steps"][:1]}]},
+            "every step needs a screen and an action": {"flows": [{**flow, "steps": [{"screen": "handoff"}]}]},
+        }
+        for message, change in broken.items():
+            with self.subTest(message):
+                result = subprocess.run(["uv", "run", "--script", str(TOOLS / "screen-map"),
+                                         str(self.write("broken.json", {**app, **change})), "--out", str(board)],
+                                        capture_output=True, text=True)
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertIn(message, result.stderr)
 
     def test_hierarchy_check_on_render(self):
         table = self.write("hierarchy.json", TABLE)
@@ -183,6 +205,26 @@ class A2uiTools(unittest.TestCase):
                 out = self.run_cli("hierarchy-check", "--url", self.write("bad.html", page).as_uri(), "--hierarchy", table,
                                    "--out", self.root / "bad", "--width", 390, expected=1)
                 self.assertIn(message, out)
+
+    def test_hierarchy_check_reads_a_screen_from_the_map(self):
+        screen = {**TABLE, "id": "handoff", "order": 1, "title": "Handoff", "asset": "list", "motion": "None",
+                  "visualRole": "product-ui", "states": ["normal"], "responsive": "One column", "principles": []}
+        other = {**screen, "id": "other", "primaryAction": "retry"}
+        composition = self.write("composition.json", {"page": "product", "sections": [other, screen]})
+        page = self.write("good.html", PAGE.format(p1=40, gap=16, button="primary")).as_uri()
+        self.run_cli("hierarchy-check", "--url", page, "--hierarchy", composition, "--screen", "handoff",
+                     "--out", self.root / "screen", "--width", 390)
+        self.assertEqual(json.loads((self.root / "screen/hierarchy.json").read_text())["screen"], "handoff")
+        out = self.run_cli("hierarchy-check", "--url", page, "--hierarchy", composition, "--screen", "other",
+                           "--out", self.root / "other", "--width", 390, expected=1)
+        self.assertIn("approved 'retry'", out)
+        for extra, message in ((["--screen", "gone"], "no section 'gone'"), ([], "name the section with --screen")):
+            with self.subTest(message):
+                result = subprocess.run(["uv", "run", "--script", str(TOOLS / "hierarchy-check"), "--url", page,
+                                         "--hierarchy", str(composition), *extra, "--out", str(self.root / "x")],
+                                        capture_output=True, text=True)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(message, result.stderr)
 
 
 if __name__ == "__main__":

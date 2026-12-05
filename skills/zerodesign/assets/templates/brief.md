@@ -5,6 +5,7 @@ Use the project name as the single `#` title. Replace this paragraph with one se
 ## Scope
 
 - Product / route / site:
+- Shape: site (read top to bottom by visitors who arrive and leave) or app (screens a user returns to and moves between for tasks):
 - Site type and depth (`full`, or `short` with the design repo and revision it builds on):
 - Mode (`implement`, `plan`, `review`):
 - Stack, existing system, target devices:

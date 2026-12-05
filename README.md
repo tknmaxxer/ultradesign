@@ -75,7 +75,8 @@ scripts/design-tokens DESIGN.md --out generated/tokens.css --ts generated/tokens
 scripts/design-lint DESIGN.md
 skills/zerodesign/scripts/design-check path/to/project-design   # after storybook build
 skills/zerodesign/scripts/design-index path/to/project-design    # writes llms.txt; --check in verify
-scripts/screen-map composition.json --out map/index.html
+scripts/screen-map composition.json --out map/index.html   # app maps (page product) also need task flows
+scripts/hierarchy-check --url 'http://127.0.0.1:5173/inbox?state=empty' --hierarchy composition.json --screen inbox --width 390 --out qa/inbox-empty
 scripts/text-only-lint --url http://127.0.0.1:4321/ --map composition.json --widths 390,1440 --out qa/text-only
 scripts/originality-check --url http://127.0.0.1:4321/ --reference https://example.org/ --width 1440 --out qa/originality
 ```

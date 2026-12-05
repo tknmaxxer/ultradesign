@@ -5,7 +5,7 @@ Output: review rounds, the side-by-side board, the evidence ledger, the completi
 In standalone review, inspect the running site and its source even without a design repo or run artifacts; name the missing evidence instead of inventing it.
 
 1. **Reviewer.** A subagent that did not build the page drives the browser. Without one, a self-pass labelled **self**. Read `remorsearch-ux-qa` and run its `persona-qa` workflow when installed (record its revision); otherwise run [local visual QA](../references/visual-qa.md) labelled **fallback**. Add `web-design-guidelines` for code-level accessibility review.
-2. **Baseline (round 0).** 3–5 concrete visitor tasks from the brief; desktop, tablet and phone profiles; pointer, touch and keyboard paths. Keep review types apart: visual (the [craft checklist](../references/craft.md) item by item), functional, responsive, accessibility, motion (fast scroll, repeated click, back, resize, reduced motion), performance (lab numbers labelled lab), operational (preview vs deploy, rollback, content updates; reported, not run).
+2. **Baseline (round 0).** 3–5 concrete visitor tasks from the brief (an app: the map's flows, from their `start`, with each data state opened); desktop, tablet and phone profiles; pointer, touch and keyboard paths. Keep review types apart: visual (the [craft checklist](../references/craft.md) item by item), functional, responsive, accessibility, motion (fast scroll, repeated click, back, resize, reduced motion), performance (lab numbers labelled lab), operational (preview vs deploy, rollback, content updates; reported, not run).
 
    ```sh
    uv run --script scripts/visual-qa.py --url URL --out <run>/review/visual
@@ -13,7 +13,7 @@ In standalone review, inspect the running site and its source even without a des
    uv run --script scripts/originality-check --url URL --reference REF1 --reference REF2 --reference REF3 --width 1440 --out <run>/review/originality
    ```
 
-   Plus the design repo's tests. Findings as element → visitor effect → expected state, with reproduction, device and input.
+   `text-only-lint` is for sites; an app runs `hierarchy-check --hierarchy composition.json --screen <id>` per screen instead. Plus the design repo's tests. Findings as element → visitor effect → expected state, with reproduction, device and input.
 3. **Fix and replay (rounds 1–3).** The builder fixes confirmed findings at their source (page, component, or `DESIGN.md` and regenerate). Replay the same scenarios. Stop when agreed findings are resolved, a finding survives two rounds, or three rounds have run. Record each round with `zerodesign_checkpoint action:"qa_round"`.
 4. **Side-by-side.** Render the shipped page's first screen and one key section at 1440 and 390 next to the owner's liked references at the same crop, without labels, in shuffled order. If you would not bet that a stranger picks ours as the work of a skilled studio, go back to step 3 with the gap written as findings.
 5. **Evidence ledger** in `decisions.md`: agent task success, automated checks, owner approvals (quotes), real-user validation (only the owner fills it, with `/zd real-user <note>`; empty is stated as empty). **Completion checklist**: the criteria in [SKILL.md](../SKILL.md#completion-criteria) as met / not met / not done with evidence.

@@ -8,11 +8,17 @@
 Input: positional composition.json files with page and sections; each section
 has id, order, title, asset, motion, visualRole, states, responsive, principles.
 Existing hierarchy fields (items, primaryAction, task, frame) are optional.
+An app map (page "product") lists its screens and overlays as sections and
+needs flows: the brief's tasks, each as steps {screen, action} across them,
+an optional start (where the user begins: app open, a notification) and an
+optional maxActions budget from the brief's success criteria.
 Output: --out HTML and composition.json beside it. Values are displayed as
 escaped text; asset identifiers are declarations, not fetched media.
-Method: sections ordered by order. No reference.crop support or network.
+Method: sections ordered by order; flows in the given order, each step linked
+to its screen; screens no flow reaches are listed, not rejected.
 Limits: this reviews intent, not the rendered page or asset existence.
-Exit: 0 generated, 2 usage/load error (no scored checks).
+Exit: 0 generated, 2 usage/load error, including a flow step on an unknown
+screen or a flow over its maxActions budget.
 """
 
 import argparse
@@ -31,6 +37,9 @@ img{width:100%;height:auto;border:1px solid #e5e5e5}
 table{width:100%;border-collapse:collapse}td,th{text-align:left;vertical-align:top;padding:6px 8px;border-bottom:1px solid #eee}
 th{font-weight:600;color:#555;font-size:13px}td.p{white-space:nowrap;font-weight:600}
 dl{margin:12px 0 0;display:grid;grid-template-columns:max-content 1fr;gap:4px 12px}dt{color:#777}dd{margin:0}
+.flows{padding:0 0 24px}.flows h2{font-size:18px;margin:0 0 8px}.flows>ol{margin:0;padding-left:20px}
+.flows>ol>li{margin:0 0 12px}.flows small{color:#777;margin-left:8px}.flows ol ol{margin:4px 0 0;padding-left:20px}
+p.gap{margin:8px 0 0;padding:8px 12px;background:#fff4d6}
 @media (max-width:760px){section{grid-template-columns:1fr}}
 """
 
@@ -61,6 +70,52 @@ def section(number, table):
             '</div></section>')
 
 
+def check_flows(data, ids):
+    """Validate an app map's flows against its screen IDs; return the screens no flow reaches."""
+    flows = data.get("flows")
+    if flows is None and data["page"] != "product":
+        return []
+    if not isinstance(flows, list) or not flows:
+        raise ValueError("an app map (page product) needs flows: the brief's tasks as steps across its screens")
+    names, reached = set(), set()
+    for flow in flows:
+        if not isinstance(flow, dict) or not isinstance(flow.get("id"), str) or not flow["id"] or flow["id"] in names:
+            raise ValueError("flow ids must be unique nonempty strings")
+        if not isinstance(flow.get("task"), str) or not flow["task"].strip():
+            raise ValueError(f"flow {flow['id']!r} needs the task it serves")
+        steps = flow.get("steps")
+        if not isinstance(steps, list) or not steps:
+            raise ValueError(f"flow {flow['id']!r} needs steps")
+        for step in steps:
+            if not isinstance(step, dict) or not isinstance(step.get("action"), str) or not step["action"].strip():
+                raise ValueError(f"flow {flow['id']!r}: every step needs a screen and an action")
+            if step.get("screen") not in ids:
+                raise ValueError(f"flow {flow['id']!r} steps on unknown screen {step.get('screen')!r}")
+            reached.add(step["screen"])
+        budget = flow.get("maxActions")
+        if budget is not None:
+            if not isinstance(budget, int) or isinstance(budget, bool) or budget < 1:
+                raise ValueError(f"flow {flow['id']!r}: maxActions must be a positive integer")
+            if len(steps) > budget:
+                raise ValueError(f"flow {flow['id']!r} takes {len(steps)} actions; the brief allows {budget}")
+        names.add(flow["id"])
+    return sorted(ids - reached)
+
+
+def flows_html(flows, numbers, titles, unreached):
+    e = html.escape
+    items = []
+    for flow in flows:
+        budget = f" of {flow['maxActions']} allowed" if "maxActions" in flow else ""
+        steps = "".join(f'<li><a href="#s{numbers[step["screen"]]}">{e(titles[step["screen"]])}</a>: {e(step["action"])}</li>'
+                        for step in flow["steps"])
+        start = f'<div>Starts from: {e(str(flow["start"]))}</div>' if flow.get("start") else ""
+        items.append(f'<li><strong>{e(flow["task"])}</strong><small>{len(flow["steps"])} action(s){budget}</small>'
+                     f'{start}<ol>{steps}</ol></li>')
+    gap = (f'<p class="gap">No task flow reaches: {e(", ".join(titles[i] for i in unreached))}</p>' if unreached else "")
+    return f'<div class="flows"><h2>Task flows</h2><ol>{"".join(items)}</ol>{gap}</div>'
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("tables", nargs="+", help="composition.json files")
@@ -88,15 +143,26 @@ def main():
                 raise ValueError("reference.crop was removed; declare asset and principles")
             ids.add(table["id"])
             loaded.append((table, path))
-        maps.append(data)
+        maps.append((data, check_flows(data, ids)))
     loaded.sort(key=lambda pair: (pair[0].get("order", 1e9), args.tables.index(pair[1])))
     args.out.parent.mkdir(parents=True, exist_ok=True)
+    numbers = {(path, table["id"]): number for number, (table, path) in enumerate(loaded, 1)}
+    titles = {(path, table["id"]): str(table["title"]) for table, path in loaded}
     sections = "".join(section(number, table) for number, (table, path) in enumerate(loaded, 1))
+    flows = "".join(
+        flows_html(data["flows"], {i: n for (p, i), n in numbers.items() if p == path},
+                   {i: t for (p, i), t in titles.items() if p == path}, unreached)
+        for path, (data, unreached) in zip(args.tables, maps) if data.get("flows"))
+    lead = ("Follow each task from screen to screen. Where should a screen, a step or its order change?" if flows
+            else "Tell the page story from top to bottom. Where should its order or visual role change?")
     args.out.write_text(
         f'<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
         f"<title>{html.escape(args.title)}</title><style>{STYLE}</style><main><h1>{html.escape(args.title)}</h1>"
-        '<p class="lead">Tell the page story from top to bottom. Where should its order or visual role change?</p>'
-        f"{sections}</main></html>\n", encoding="utf-8")
+        f'<p class="lead">{lead}</p>{flows}{sections}</main></html>\n', encoding="utf-8")
+    for path, (data, unreached) in zip(args.tables, maps):
+        if unreached:
+            print(f"{path}: no task flow reaches {', '.join(unreached)}")
+    maps = [data for data, _ in maps]
     (args.out.parent / "composition.json").write_text(json.dumps(maps[0] if len(maps) == 1 else maps, indent=2) + "\n", encoding="utf-8")
     print(f"Wrote {len(loaded)} section(s) to {args.out}")
     return 0

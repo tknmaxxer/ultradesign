@@ -12,6 +12,7 @@ Output: `brief.md` ([template](../assets/templates/brief.md)), the depth, the ga
    Do not ask about likes, dislikes, style, colours or reference sites; where an existing brand lives is a fact, not taste. Taste comes from boards at the next stage. Each question: `zerodesign_checkpoint action:"ask"`, end the turn, then `resolve` with the extraction.
 4. **Write `brief.md`.** Label every line fact, inference or hypothesis. Include:
    - the visitor, the one thing they must do, and what success looks like as something you could see or count;
+   - the **shape**: a site or an app ([page](05-page.md) maps sections for one and screens with task flows for the other), and for an app the target devices and how it is installed;
    - the **genre** (what a visitor takes this site for) and the conventions that genre's visitors expect, as lines the owner can correct;
    - the real content inventory (what exists and what is in it) and what is missing; missing facts never get invented into copy;
    - the **Brand** section: what the brand fixes (palette, type, marks and symbols, the name's meaning, slogan, things not to show) with source paths, and what is still open. "None" is allowed only when `brand.json` found nothing and the owner's answer is quoted;

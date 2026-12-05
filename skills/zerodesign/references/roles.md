@@ -36,7 +36,7 @@ A logical division of the work. A small job runs the roles in sequence in one se
 ## Implementation
 
 - **Stage:** 5 Page, and fixes in 6 Polish.
-- **Produces:** the section map; pages built only from the design repo's components and tokens; every reachable state; craft, `visual-qa.py`, `text-only-lint` results.
+- **Produces:** the map (sections for a site, screens and task flows for an app); pages or screens built only from the design repo's components and tokens; every reachable state, for an app each opened from a link; craft, `visual-qa.py` and `text-only-lint` (site) or `hierarchy-check` per screen (app) results.
 - **Must not:** define a value in the site; create a component that exists; change the design repo without the Lead.
 
 ## Independent review

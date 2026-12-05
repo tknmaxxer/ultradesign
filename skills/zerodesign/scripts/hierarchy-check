@@ -12,6 +12,8 @@ type is strictly larger than any other text in the surface; P2 type at least as
 large as P3 type; exactly one primary action, fully inside the first viewport.
 With --hierarchy it also checks that every approved item renders with the
 emphasis the owner approved and that the primary action is the approved one.
+--hierarchy takes one table or a composition.json; with a composition, --screen
+names the section (an app screen) whose table applies.
 
 It measures type size and position. Whether P1 says the right thing remains
 the owner's call at the hierarchy gate.
@@ -76,13 +78,25 @@ def positive(value):
     return number
 
 
-def load_table(path):
+def load_table(path, screen):
     if not path:
+        if screen:
+            raise SystemExit("error: --screen needs --hierarchy")
         return None
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as error:
         raise SystemExit(f"error: cannot read {path}: {error}") from None
+    if not isinstance(data.get("sections"), list):
+        if screen:
+            raise SystemExit(f"error: {path} is one table, not a composition; drop --screen")
+        return data
+    if not screen:
+        raise SystemExit(f"error: {path} is a composition; name the section with --screen")
+    match = [s for s in data["sections"] if isinstance(s, dict) and s.get("id") == screen]
+    if len(match) != 1:
+        raise SystemExit(f"error: no section {screen!r} in {path}")
+    return match[0]
 
 
 def evaluate(probe, table):
@@ -139,7 +153,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--url", required=True, help="rendered screen (http, https, or file URL)")
     parser.add_argument("--out", type=Path, required=True, help="directory for first-view PNGs and hierarchy.json results")
-    parser.add_argument("--hierarchy", help="owner-approved hierarchy.json")
+    parser.add_argument("--hierarchy", help="owner-approved hierarchy.json, or composition.json with --screen")
+    parser.add_argument("--screen", help="section ID in a composition.json given as --hierarchy")
     parser.add_argument("--width", type=positive, action="append", help="CSS widths (default 390, 768, 1440)")
     parser.add_argument("--height", type=positive, action="append",
                         help="first-viewport height per width, in the same order (default 844 for <600px, else 900)")
@@ -152,7 +167,7 @@ def main():
     if args.height and len(args.height) != len(widths):
         parser.error("give one --height per --width")
     heights = args.height or [844 if width < 600 else 900 for width in widths]
-    table = load_table(args.hierarchy)
+    table = load_table(args.hierarchy, args.screen)
 
     from playwright.sync_api import sync_playwright
 
@@ -179,7 +194,7 @@ def main():
             finally:
                 page.close()
         browser.close()
-    record = {"url": args.url, "hierarchy": args.hierarchy, "pass": all(r["pass"] for r in results), "viewports": results}
+    record = {"url": args.url, "hierarchy": args.hierarchy, "screen": args.screen, "pass": all(r["pass"] for r in results), "viewports": results}
     (args.out / "hierarchy.json").write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     for result in results:
         print(f"{result['width']}px: {'pass' if result['pass'] else 'FAIL'}")

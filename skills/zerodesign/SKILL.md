@@ -27,7 +27,7 @@ Depth is stated by the skill during brief, not asked. **Full** for a brand, comp
 | 2 | [Taste](prompts/02-taste.md) | Picks on numbered boards | Reference board, contrast-pair boards, `taste.md` | `taste` | Every rule in `taste.md` points to the pick that proved it; no rule is a guess |
 | 3 | [Direction](prompts/03-direction.md) | Picks one of three | Three rendered directions on the same real content, motion sketch each, one recommended | `direction` | The three differ in type, layout, image role and motion; the pick is recorded |
 | 4 | [System](prompts/04-system.md) | Looks at Storybook | `<project>-design` repo: `DESIGN.md`, tokens → CSS, components with states, Storybook (foundations, states, full pages), `llms.txt`, drift tests | `system` | The specimen renders every token and reachable state; tests pass |
-| 5 | [Page](prompts/05-page.md) | Uses the page in a browser | Section map, the built page, motion with reduced-motion version | `page` | The page passes the craft checklist at 390, 768, 1440 and between |
+| 5 | [Page](prompts/05-page.md) | Uses the page in a browser; an app on his own device | Section map (site) or screen map with task flows (app), the built page or app, motion with reduced-motion version | `page` | The page passes the craft checklist at 390, 768, 1440 and between; an app's flows work in every data state |
 | 6 | [Polish](prompts/06-polish.md) | Final verdict | Independent review rounds, side-by-side with the picked references, evidence ledger | `polish` | The side-by-side does not lose; completion criteria met or gaps named |
 
 ## How the owner is asked

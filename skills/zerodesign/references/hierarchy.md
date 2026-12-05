@@ -83,10 +83,45 @@ Together the entries are the composition map (`composition.json`, below).
 ```
 
 `page` is `expressive` (brand, portfolio, landing, scroll story), `reading` or
-`product`. `text-only-lint` reads this file: a section whose `visualRole` is not
-`typographic` must cover at least the minimum share of its area with
-image / video / canvas / SVG / result fragments, and a `typographic` section on
-an `expressive` page fails unless it carries `ownerException`.
+`product`. `text-only-lint` reads this file for sites: a section whose
+`visualRole` is not `typographic` must cover at least the minimum share of its
+area with image / video / canvas / SVG / result fragments, and a `typographic`
+section on an `expressive` page fails unless it carries `ownerException`.
+
+### App maps
+
+An app (`page: "product"`) has one entry per screen and per overlay (sheet,
+dialog), each a full hierarchy table, and top-level `flows`: the brief's core
+tasks as the actions a user takes across those screens. `text-only-lint` does
+not apply; `hierarchy-check` does, per screen.
+
+```json
+{
+  "page": "product",
+  "sections": [ { "id": "inbox", "order": 1, "title": "Inbox", "…": "…" },
+                { "id": "decision_sheet", "order": 2, "title": "Decision sheet", "…": "…" } ],
+  "flows": [
+    {
+      "id": "approve", "task": "Answer an approval waiting for me",
+      "start": "Approval push notification", "maxActions": 2,
+      "steps": [
+        { "screen": "inbox", "action": "Tap the waiting approval (opened from the push)" },
+        { "screen": "decision_sheet", "action": "Tap Allow" }
+      ]
+    }
+  ]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id`, `task` | A unique ID and the brief's task in the user's words. |
+| `start` | Where the user begins: app open, a notification, a shared link. Optional. |
+| `steps` | One user action each: the `screen` (a section `id`) it happens on and the `action`. |
+| `maxActions` | The action budget a brief success criterion sets ("two taps"). Optional; a flow with more steps fails. |
+
+`screen-map` fails a step on an unknown screen or a flow over its budget, and
+lists screens no flow reaches on the board.
 
 Propose the map with the reasoning for each P1 and primary action. Render the
 board with the [screen-map tool](../scripts/screen-map) and show it; the owner
@@ -106,7 +141,11 @@ the approved primary action, the approved root layout, and the copy budgets.
 in the first viewport and its type is strictly the largest in the generated
 area; P2 type is never smaller than P3 type; exactly one primary action, fully
 in the first viewport; no horizontal overflow; each item renders with its
-approved emphasis.
+approved emphasis. For an app, pass the map itself and the screen:
+`hierarchy-check --url <screen state link> --hierarchy composition.json --screen inbox`.
+The rendered screen marks its region `data-zd-surface` and each table item's
+root with `data-zd-id`, `data-zd-component` and `data-zd-emphasis` (`p1`, `p2`,
+`p3`, `primary`, `secondary`).
 
 These checks measure size and position. They do not judge whether P1 says the
 right thing or whether the screen looks good; those stay with the owner at the
