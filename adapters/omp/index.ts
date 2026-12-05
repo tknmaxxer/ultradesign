@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Type } from "@sinclair/typebox";
 import { refreshPayload } from "./payload";
-import { shareFromEnvironment, type LocalBoard } from "../../skills/zerodesign/scripts/board-serve.mjs";
+import { readFeedback, shareFromEnvironment, type LocalBoard } from "../../skills/zerodesign/scripts/board-serve.mjs";
 import { boardServers, canvasBoard, ratingBoard } from "./canvas";
 import {
-  ask, boardOptionLimits, captureReply, complete, gateIds, openGate, openBoard, ownerCommand, pendingSummary, policy, portablePolicy,
-  recordBoardRating, recordCanvasFeedback, recordQaRound, registerCanvas, resolve, restore, routeFor, scope, stages, start, stateType,
-  type Board, type Gate, type QaRound, type Resolution, type Scope, type Stage, type State,
+  adoptRunLog, ask, boardOptionLimits, captureReply, complete, gateIds, loadMirror, openGate, openBoard, ownerCommand, pendingSummary,
+  policy, portablePolicy, recordBoardRating, recordCanvasFeedback, recordQaRound, registerCanvas, resolve, restore, routeFor, runFiles,
+  scope, stages, start, stateType, type Board, type Gate, type QaRound, type Resolution, type Scope, type Stage, type State,
 } from "./workflow";
 
 // OMP 19.0.1 supplies TypeBox through its extension loader, without a package dependency.
@@ -54,6 +56,8 @@ export default function zerodesign(pi: Api): void {
   const status = (ctx: Context) => ctx.ui.setStatus("zerodesign", state?.active
     ? `ZD ${state.mode}: ${state.pending ? `waiting for owner (${state.pending.gate?.id ?? state.pending.kind})` : state.stage}` : undefined);
   const persist = (next: State, ctx: Context) => {
+    // The mirror lets /zd resume <run folder> continue this run from any session or host.
+    if (next.runDir) writeFileSync(join(next.runDir, runFiles.mirror), `${JSON.stringify(next, null, 2)}\n`);
     pi.appendEntry(stateType, next);
     state = next;
     status(ctx);
@@ -98,18 +102,38 @@ export default function zerodesign(pi: Api): void {
     }
     return serve(local, ctx, board.ratingScope);
   };
-  /** Serve every board this run showed again; the pending rating board is bound by showRatings. */
+  /**
+   * Serve every board this run showed again; the pending rating board is bound by showRatings.
+   * Comments saved while no session ran this workflow are recorded now and listed if still unanswered.
+   */
   const reopenCanvases = async (run: State, ctx: Context) => {
     const lines: string[] = [];
     for (const canvas of run.canvases ?? []) {
-      if (canvas.boardId === run.pending?.board?.ratingId) continue;
       try {
-        lines.push(`Canvas ${canvas.path}: ${await serve(canvasBoard(canvas.path), ctx)}`);
+        const local = canvasBoard(canvas.path);
+        if (canvas.boardId !== run.pending?.board?.ratingId) lines.push(`Canvas ${canvas.path}: ${await serve(local, ctx)}`);
+        for (const item of readFeedback(local)) {
+          if (item.reply || state?.canvasFeedback?.some(known => known.id === item.id)) continue;
+          persist(recordCanvasFeedback(state!, { id: item.id, card: item.card, cardLabel: item.cardLabel, body: item.body,
+            submittedAt: item.submittedAt, path: local.file, boardId: local.id }), ctx);
+          lines.push(`Unanswered comment ${item.id} on card ${item.cardLabel} (${item.card}) of ${local.file}: ${item.body}`);
+        }
       } catch (error) {
         lines.push(`Canvas ${canvas.path}: unavailable (${(error as Error).message})`);
       }
     }
     return lines;
+  };
+  /** A run folder the owner named: its mirrored state, else the decisions.md log of a run kept only in files. */
+  const openRunFolder = (path: string) => {
+    const runDir = resolvePath(path.replace(/^~(?=\/|$)/, homedir()));
+    if (!statSync(runDir, { throwIfNoEntry: false })?.isDirectory()) throw new Error(`No run folder at ${runDir}.`);
+    const read = (name: string) => existsSync(join(runDir, name)) ? readFileSync(join(runDir, name), "utf8") : undefined;
+    const mirror = read(runFiles.mirror);
+    if (mirror !== undefined) return { run: loadMirror(runDir, JSON.parse(mirror)), source: runFiles.mirror };
+    const decisions = read(runFiles.log);
+    if (decisions === undefined) throw new Error(`${runDir} has neither ${runFiles.mirror} nor ${runFiles.log}.`);
+    return { run: adoptRunLog(runDir, { decisions, progress: read(runFiles.progress), brief: read(runFiles.brief) }), source: runFiles.log };
   };
   const route = async (next: State, ctx: Context) => {
     if (!next.active || next.stage === "done") return;
@@ -160,9 +184,15 @@ export default function zerodesign(pi: Api): void {
       return;
     }
     const decision = /^(approve|revise|pick)(?:\s|$)/.test(command);
-    const resume = command === "resume" || (!command && state?.active);
-    const next = decision ? ownerCommand(state, command) : resume ? state : start(command);
-    if (!next?.active) throw new Error("No active Zerodesign workflow to resume.");
+    const folder = /^resume\s+(.+)$/.exec(command)?.[1];
+    const opened = folder ? openRunFolder(folder) : undefined;
+    if (opened && state?.active && state.stage !== "done" && state.runDir !== opened.run.runDir) {
+      throw new Error(`Another Zerodesign run is open in this session${state.runDir ? ` (${state.runDir})` : ""}; /zd off first.`);
+    }
+    const resume = command === "resume" || !!opened || (!command && state?.active);
+    const next = decision ? ownerCommand(state, command) : opened ? opened.run : resume ? state : start(command);
+    if (opened && next?.active) persist(next, ctx);
+    if (!next?.active) throw new Error(opened ? `The run in ${opened.run.runDir} is complete.` : "No active Zerodesign workflow to resume.");
     if (resume && next.pending) {
       const canvases = await reopenCanvases(next, ctx);
       const local = next.pending.board?.ratingId ? await showRatings(next.pending.board, ctx) : undefined;
@@ -185,11 +215,14 @@ export default function zerodesign(pi: Api): void {
       pi.sendMessage({ customType: "zerodesign:canvases", display: true, details: canvases, content: canvases.join("\n") });
     }
     // OMP owns command expansion. The queued user message is ordinary text.
-    pi.sendUserMessage(`Zerodesign ${decision ? "owner decision recorded in checkpoint state" : "request"}. Resume stage ${next.stage}.\n\n${next.brief}`);
+    const origin = opened?.source === runFiles.log
+      ? ` Adopted from ${join(next.runDir!, runFiles.log)}: approvals ${next.decisions.map(item => item.id).join(", ") || "none"} imported from its gate log; read ${runFiles.progress} and ${runFiles.log} for open gates, revisions and picks, and reopen the current gate before asking for approval.`
+      : opened ? ` Resumed from ${join(next.runDir!, runFiles.mirror)}.` : "";
+    pi.sendUserMessage(`Zerodesign ${decision ? "owner decision recorded in checkpoint state" : "request"}. Resume stage ${next.stage}.${origin}\n\n${next.brief}`);
   };
   for (const name of ["zd", "zerodesign"]) {
     pi.registerCommand(name, {
-      description: "Designer-workflow frontend design: [plan|review|implement] [--full|--short] <brief>; approve, revise, pick, real-user, resume, status, off",
+      description: "Designer-workflow frontend design: [plan|review|implement] [--full|--short] <brief>; approve, revise, pick, real-user, resume [run folder], status, off",
       handler,
     });
   }
@@ -202,6 +235,7 @@ export default function zerodesign(pi: Api): void {
       action: Type.Union(["status", "start", "scope", "ask", "board", "gate", "resolve", "qa_round", "complete", "canvas"].map(action => Type.Literal(action))),
       mode: Type.Optional(Type.Union([Type.Literal("plan"), Type.Literal("review"), Type.Literal("implement")])),
       depth: Type.Optional(Type.Union([Type.Literal("full"), Type.Literal("short")])),
+      runDir: Type.Optional(Type.String({ minLength: 1, description: "With scope: the absolute private run folder; state is mirrored there." })),
       stage: Type.Optional(stageType),
       evidence: Type.Optional(Type.Array(text, { minItems: 1 })),
       question: Type.Optional(Type.Object({ text }, { additionalProperties: false })),
@@ -252,7 +286,12 @@ export default function zerodesign(pi: Api): void {
       } else if (params.action !== "status") {
         let next: State;
         switch (params.action) {
-          case "scope": next = scope(state, { mode: params.mode, depth: params.depth }); break;
+          case "scope":
+            if (params.runDir !== undefined && !statSync(params.runDir, { throwIfNoEntry: false })?.isDirectory()) {
+              throw new Error(`Create the run folder first: ${params.runDir}`);
+            }
+            next = scope(state, { mode: params.mode, depth: params.depth, runDir: params.runDir });
+            break;
           case "ask": next = ask(state, params.question); break;
           case "board": {
             const board = params.board;

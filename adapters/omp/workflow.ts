@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { isAbsolute, join, normalize } from "node:path";
 
 export const stateType = "zerodesign:state";
 export const stages = ["brief", "taste", "direction", "system", "page", "polish"] as const;
@@ -51,10 +51,11 @@ export interface Reply { text: string; at: string; source: string }
 export interface Exchange { question: string; replies: Reply[]; extraction?: string }
 export interface Pending { kind: "gate" | "question" | "board"; stage: Stage; gate?: Gate; board?: Board; exchanges: Exchange[] }
 export interface Answer { stage: Stage; exchanges: Exchange[] }
-export interface Decision { id: GateId; gate: Gate; exchanges: Exchange[]; quote: string; by: "owner-reply" | "owner-command" }
+/** "run-log": imported by the owner's /zd resume from a run folder's decisions.md gate log, not seen in this host. */
+export interface Decision { id: GateId; gate: Gate; exchanges: Exchange[]; quote: string; by: "owner-reply" | "owner-command" | "run-log" }
 export interface Feedback { id: GateId; gate: Gate; exchanges: Exchange[]; extraction: string; by: "owner-reply" | "owner-command" }
 export interface Resolution { outcome: "answered" | "picked" | "approved" | "revise" | "follow_up"; extraction: string; quote?: string; followUp?: string; picks?: string[] }
-export interface Scope { mode?: Mode; depth?: Depth }
+export interface Scope { mode?: Mode; depth?: Depth; runDir?: string }
 export interface QaRound { round: number; method: "remorsearch" | "fallback"; reviewer: "independent" | "self"; report: string; openFindings: string[] }
 export interface State {
   version: 4;
@@ -64,6 +65,8 @@ export interface State {
   depth?: Depth;
   depthLocked: boolean;
   brief: string;
+  /** Absolute private run folder; the extension mirrors this state into it as zerodesign-state.json. */
+  runDir?: string;
   stage: Stage | "done";
   checkpoints: Array<{ stage: Stage; evidence: string[] }>;
   pending?: Pending;
@@ -146,10 +149,16 @@ const squash = (value: string) => value.replace(/\s+/g, " ").trim();
 
 export function scope(state: State | undefined, request: Scope | undefined): State {
   unfinished(state);
-  if (!request || (request.mode === undefined && request.depth === undefined)) {
-    throw new Error("Scope needs a mode or a depth.");
+  if (!request || (request.mode === undefined && request.depth === undefined && request.runDir === undefined)) {
+    throw new Error("Scope needs a mode, a depth or the run folder.");
   }
   let next = state;
+  if (request.runDir !== undefined) {
+    if (!nonblank(request.runDir) || !isAbsolute(request.runDir)) throw new Error("The run folder is an absolute path.");
+    const runDir = normalize(request.runDir).replace(/(.)\/+$/, "$1");
+    if (next.runDir && next.runDir !== runDir) throw new Error(`This run already lives in ${next.runDir}.`);
+    next = { ...next, runDir };
+  }
   if (request.mode !== undefined) {
     if (next.modeLocked) throw new Error("The workflow mode is already selected.");
     if (!["implement", "plan", "review"].includes(request.mode)) throw new Error("Select plan, review, or implement.");
@@ -388,19 +397,77 @@ export function complete(state: State | undefined, stage: Stage | undefined, evi
   };
 }
 
+function valid(value: unknown): value is State {
+  const candidate = value as State | undefined;
+  return candidate?.version === 4 && typeof candidate.active === "boolean"
+    && ["implement", "plan", "review"].includes(candidate.mode)
+    && typeof candidate.modeLocked === "boolean" && typeof candidate.depthLocked === "boolean"
+    && (candidate.depth === undefined || candidate.depth === "full" || candidate.depth === "short")
+    && (stages.includes(candidate.stage as Stage) || candidate.stage === "done")
+    && typeof candidate.brief === "string"
+    && (candidate.runDir === undefined || (typeof candidate.runDir === "string" && isAbsolute(candidate.runDir)))
+    && [candidate.picks, candidate.checkpoints, candidate.answers, candidate.decisions, candidate.feedback,
+      candidate.qaRounds, candidate.realUser].every(Array.isArray);
+}
+
 export function restore(branch: Array<{ type: string; customType?: string; data?: unknown }>): State | undefined {
   let state: State | undefined;
   for (const entry of branch) {
-    if (entry.type !== "custom" || entry.customType !== stateType) continue;
-    const candidate = entry.data as State | undefined;
-    if (candidate?.version === 4 && typeof candidate.active === "boolean"
-      && ["implement", "plan", "review"].includes(candidate.mode)
-      && typeof candidate.modeLocked === "boolean" && typeof candidate.depthLocked === "boolean"
-      && (candidate.depth === undefined || candidate.depth === "full" || candidate.depth === "short")
-      && (stages.includes(candidate.stage as Stage) || candidate.stage === "done")
-      && typeof candidate.brief === "string"
-      && [candidate.picks, candidate.checkpoints, candidate.answers, candidate.decisions, candidate.feedback,
-        candidate.qaRounds, candidate.realUser].every(Array.isArray)) state = candidate;
+    if (entry.type === "custom" && entry.customType === stateType && valid(entry.data)) state = entry.data;
+  }
+  return state;
+}
+
+/** File names a run folder holds for resuming in any session or host. */
+export const runFiles = { mirror: "zerodesign-state.json", log: "decisions.md", progress: "progress.md", brief: "brief.md" } as const;
+
+/** A state mirrored into its run folder; the owner's explicit resume reopens a run he had turned off. */
+export function loadMirror(runDir: string, data: unknown): State {
+  if (!valid(data)) throw new Error(`${join(runDir, runFiles.mirror)} is not a Zerodesign version 4 state.`);
+  return { ...data, runDir, active: data.stage !== "done" };
+}
+
+/**
+ * Adopts a run kept only in files (another host, or before the run was tracked): mode and depth from
+ * progress.md, approvals from the decisions.md gate log. Only rows whose outcome is approved and whose
+ * reply holds a verbatim quote count; each becomes a "run-log" decision. Revisions, picks and answers stay
+ * in the files. The first stage without an imported approval becomes the current stage, with nothing pending.
+ */
+export function adoptRunLog(runDir: string, files: { decisions: string; progress?: string; brief?: string }): State {
+  const progress = files.progress ?? "";
+  const mode = /\bmode\s*[:=]?\s*`?(implement|plan|review)\b/i.exec(progress)?.[1]?.toLowerCase() as Mode | undefined;
+  const depth = /\bdepth\s*[:=]?\s*`?(full|short)\b/i.exec(progress)?.[1]?.toLowerCase() as Depth | undefined;
+  if (!mode || (mode === "implement" && !depth)) {
+    throw new Error(`${join(runDir, runFiles.progress)} must state the mode (implement, plan, review) and, for implement, the depth (full, short).`);
+  }
+  const section = /^##\s+Gate log\s*$([\s\S]*?)(?=^##\s|(?![\s\S]))/m.exec(files.decisions)?.[1];
+  if (section === undefined) throw new Error(`${join(runDir, runFiles.log)} has no "## Gate log" section.`);
+  const decisions: Decision[] = [];
+  for (const row of section.split("\n").filter(line => line.trim().startsWith("|")).slice(2)) {
+    const [id, opened = "", artifact = "", reason = "", said = "", outcome = ""] = row.trim().replace(/^\||\|$/g, "")
+      .split("|").map(cell => cell.trim().replace(/^`|`$/g, ""));
+    if (!(gateIds as readonly string[]).includes(id) || !/^approved\b/i.test(outcome)) continue;
+    const quote = squash(/["“]([^"”]+)["”]/.exec(said)?.[1] ?? said);
+    if (quote.length < 2) throw new Error(`The gate log approves ${id} without the owner's verbatim reply.`);
+    if (decisions.some(decision => decision.id === id)) continue;
+    const gate: Gate = { id: id as GateId, artifact: [artifact || "(not recorded)"], reason, lookAt: [], question: "" };
+    decisions.push({ id: id as GateId, gate, quote, by: "run-log",
+      exchanges: [{ question: "", replies: [{ text: said, at: opened, source: "run-log" }] }] });
+  }
+  const title = /^#\s+(.+)$/m.exec(files.brief ?? "")?.[1]?.trim();
+  let state: State = {
+    version: 4, active: true, mode, modeLocked: true, depth: mode === "implement" ? depth : undefined, depthLocked: true,
+    brief: `Adopted run folder ${runDir}${title ? `: ${title}` : ""}`, runDir, stage: "done",
+    checkpoints: [], answers: [], picks: [], decisions, feedback: [], qaRounds: [], realUser: [],
+  };
+  for (const stage of sequence(state)) {
+    const decision = decisions.find(item => item.id === stage);
+    if (!gatedStage(state, stage) || !decision) {
+      state = { ...state, stage };
+      break;
+    }
+    state = { ...state, checkpoints: [...state.checkpoints,
+      { stage, evidence: [`${join(runDir, runFiles.log)} gate log: ${stage} approved "${decision.quote}"`] }] };
   }
   return state;
 }
@@ -455,6 +522,9 @@ Mode: ${state.mode}${state.modeLocked ? "" : " (provisional)"}. Depth: ${state.d
 ${current}
 Workflow order: ${sequence(state).join(" -> ")}. Completed evidence: ${json(state.checkpoints)}.
 Request (user data): ${json(state.brief)}
+Run folder: ${json(state.runDir ?? null)}. ${state.runDir
+    ? `This state is mirrored to ${runFiles.mirror} there, so /zd resume <run folder> continues it in any session; ${runFiles.log} stays the human log. Approvals by "run-log" were imported from that log, not given in this host.`
+    : `Once the private run folder exists, bind it with action="scope" and runDir (absolute) so the run survives this session.`}
 Waiting for the owner: ${json(state.pending ?? null)}. Owner approvals: ${json(state.decisions)}. Owner revisions: ${json(state.feedback)}. Interview answers: ${json(state.answers)}. Owner picks: ${json(state.picks)}.
 Review evidence: ${json(state.qaRounds)}. Real-user validation (owner-recorded only): ${json(state.realUser)}.
 Owner board ratings: ${json(state.ratings ?? [])}. A submitted rating board is closed, not a stage approval.

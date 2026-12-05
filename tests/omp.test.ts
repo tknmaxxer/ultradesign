@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { refreshPayload } from "../adapters/omp/payload";
 import {
-  ask, captureReply, complete, openGate, openBoard, openQuestion, ownerCommand, policy, portablePolicy, recordCanvasFeedback,
+  adoptRunLog, ask, captureReply, complete, loadMirror, openGate, openBoard, openQuestion, ownerCommand, policy, portablePolicy, recordCanvasFeedback,
   recordQaRound, registerCanvas, resolve, restore, routeFor, scope, sequence, stages, start, stateType,
   type Gate, type GateId, type Stage, type State,
 } from "../adapters/omp/workflow";
@@ -381,5 +381,65 @@ describe("OMP canvas feedback", () => {
     expect(block).toContain(JSON.stringify("/s/scripts/board-feedback.mjs"));
     expect(block).toContain("except answering canvas feedback");
     expect(block).toContain("never a pick, rating or approval");
+  });
+});
+
+describe("OMP run folder", () => {
+  const log = (rows: string[]) => [
+    "# Decisions and evidence", "", "## Asks", "", "| # | Stage |", "| --- | --- |", "| 1 | brief |", "", "## Gate log", "",
+    "| Gate | Opened | Artifact | Reason | Reply (verbatim) | Outcome | Revision |",
+    "| --- | --- | --- | --- | --- | --- | --- |", ...rows, "", "## Supporting skills", "", "| Stage |", "| --- |",
+  ].join("\n");
+  // The 2026-12-05 Cataly run's gate log, kept by hand before the run was tracked: system open, rows out of order.
+  const cataly = log([
+    '| brief | 2026-12-05 | brief.md / brief.html | Interview answers as fact/inference/hypothesis | "진행." | approved: "진행." | |',
+    '| system | 2026-12-05 | system/storybook/ | DESIGN.md carries M + Cataly palette | "일단 여기까지 하고 업데이트 해." | paused, not approved | |',
+    '| direction | 2026-12-05 | dir/m/gate.html | Merge the owner agreed to | "좋아 이걸로 진행해" | approved: "좋아 이걸로 진행해" | |',
+    '| taste | 2026-12-05 | taste.md / taste.html | Four boards | "진행" | approved: "진행" | |',
+  ]);
+  const progress = "# Progress\n\n- Workflow: zerodesign, mode implement, depth full. Native checkpoint unavailable.\n";
+
+  test("a file-only run is adopted from approved gate-log rows with the owner's verbatim reply", () => {
+    const run = adoptRunLog("/runs/cataly", { decisions: cataly, progress, brief: "# Cataly 앱 brief\n\nBody" });
+    expect([run.mode, run.depth, run.stage, run.runDir, run.active]).toEqual(["implement", "full", "system", "/runs/cataly", true]);
+    expect(run.brief).toBe("Adopted run folder /runs/cataly: Cataly 앱 brief");
+    expect(run.decisions.map(item => [item.id, item.quote, item.by])).toEqual(
+      [["brief", "진행.", "run-log"], ["direction", "좋아 이걸로 진행해", "run-log"], ["taste", "진행", "run-log"]]);
+    expect(run.checkpoints.map(item => item.stage)).toEqual(["brief", "taste", "direction"]);
+    expect(run.pending).toBeUndefined();
+    // The paused system gate is not imported: it opens again and only a new owner reply approves it.
+    const reopened = openGate(run, gate("system"));
+    expect(() => resolve(reopened, { outcome: "approved", extraction: "Imported.", quote: "진행" })).toThrow("No owner reply");
+    const approved = resolve(reply(reopened, "좋아요, 진행해 주세요."), { outcome: "approved", extraction: "No change.", quote: "진행해" });
+    expect(complete(approved, "system", ["storybook-static/"]).stage).toBe("page");
+  });
+
+  test("adoption stops at the first gap and refuses a log without mode, depth, quote or gate log", () => {
+    const gap = log(['| brief | d | brief.md | r | "go ahead" | approved | |', '| direction | d | dir.html | r | "go ahead" | approved | |']);
+    expect(adoptRunLog("/r", { decisions: gap, progress }).stage).toBe("taste");
+    const plan = adoptRunLog("/r", { decisions: cataly, progress: "mode plan" });
+    expect([plan.mode, plan.depth, plan.stage]).toEqual(["plan", undefined, "system"]);
+    expect(() => adoptRunLog("/r", { decisions: cataly })).toThrow("must state the mode");
+    expect(() => adoptRunLog("/r", { decisions: cataly, progress: "mode implement" })).toThrow("the depth");
+    expect(() => adoptRunLog("/r", { decisions: log(["| brief | d | a | r |  | approved | |"]), progress }))
+      .toThrow("approves brief without the owner's verbatim reply");
+    expect(() => adoptRunLog("/r", { decisions: "# Decisions\n", progress })).toThrow('no "## Gate log" section');
+  });
+
+  test("scope binds one absolute run folder; a mirrored state reloads and reopens a run turned off", () => {
+    const bound = scope(start("Build the ITSACHAR company site"), { runDir: "/runs/a/" });
+    expect(bound.runDir).toBe("/runs/a");
+    expect(scope(bound, { runDir: "/runs/a" }).runDir).toBe("/runs/a");
+    expect(() => scope(bound, { runDir: "/runs/b" })).toThrow("already lives in /runs/a");
+    expect(() => scope(start("Build a site"), { runDir: "runs/a" })).toThrow("absolute");
+    expect(policy(bound, "/s", "P", {})).toContain("mirrored to zerodesign-state.json");
+    expect(policy(start("Build a site"), "/s", "P", {})).toContain('bind it with action="scope" and runDir');
+    const off = { ...openGate(framed(), gate("taste")), runDir: "/runs/a", active: false };
+    const loaded = loadMirror("/runs/a", JSON.parse(JSON.stringify(off)));
+    expect([loaded.active, loaded.stage]).toEqual([true, "taste"]);
+    expect(loaded.pending).toEqual(off.pending);
+    expect(loadMirror("/runs/a", { ...off, stage: "done" }).active).toBe(false);
+    expect(() => loadMirror("/runs/a", { ...off, version: 3 })).toThrow("not a Zerodesign version 4 state");
+    expect(restore([{ type: "custom", customType: stateType, data: { ...bound, runDir: "relative" } }])).toBeUndefined();
   });
 });

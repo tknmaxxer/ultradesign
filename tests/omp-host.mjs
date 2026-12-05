@@ -62,6 +62,7 @@ let wireError;
 let ratingUrl;
 let canvasUrl;
 let canvasRequested = false;
+let adoptedCanvasServed = false;
 const naturalRequest = "Zerodesign으로 이 포트폴리오 사이트를 처음부터 다시 디자인해 주세요.";
 const owned = /<omp-zerodesign-policy>[\s\S]*?<\/omp-zerodesign-policy>/g;
 const messageText = ({ content }) => typeof content === "string" ? content : content.map(block => block.text ?? "").join("\n");
@@ -166,6 +167,9 @@ const server = Bun.serve({
           };
         } else if (stage === "polish" && !rounds.length) {
           call = tool({ action: "qa_round", qaRound: { round: 0, method: "fallback", reviewer: "independent", report: "qa/baseline.md", openFindings: [] } });
+        } else if (scenario === "adopted" && stage === "system" && !adoptedCanvasServed) {
+          adoptedCanvasServed = true;
+          call = tool({ action: "canvas", canvas: { path: canvasPath } });
         } else if (scenario === "full" && stage === "taste" && picks.length && !canvasRequested) {
           canvasRequested = true;
           call = tool({ action: "canvas", canvas: { path: canvasPath } });
@@ -412,6 +416,56 @@ try {
   scenario = "off";
   await client.prompt("Return ordinary session output.");
   assert(!systemText(received.at(-1).payload).includes("<omp-zerodesign-policy>"));
+
+  // A run kept only in files (another host) is adopted in a fresh session, then continued from its mirror in another.
+  scenario = "adopted";
+  const adoptedRun = join(temporary, "adopted-run");
+  const mirrorFile = join(adoptedRun, "zerodesign-state.json");
+  await mkdir(adoptedRun);
+  await writeFile(join(adoptedRun, "progress.md"), "# Progress\n\n- Workflow: zerodesign, mode implement, depth full.\n");
+  await writeFile(join(adoptedRun, "brief.md"), "# Fixture app brief\n");
+  await writeFile(join(adoptedRun, "decisions.md"), [
+    "# Decisions and evidence", "", "## Gate log", "",
+    "| Gate | Opened | Artifact | Reason | Reply (verbatim) | Outcome | Revision |", "| --- | --- | --- | --- | --- | --- | --- |",
+    '| brief | 2026-12-05 | brief.md | Facts | "진행." | approved: "진행." | |',
+    '| taste | 2026-12-05 | taste.md | Boards | "진행" | approved: "진행" | |',
+    '| direction | 2026-12-05 | dir/m/gate.html | Merge | "좋아 이걸로 진행해" | approved | |',
+    '| system | 2026-12-05 | system/storybook/ | Tokens | "일단 여기까지 하고 업데이트 해." | paused, not approved | |', "",
+  ].join("\n"));
+  await client.close();
+  client = startClient();
+  await client.prompt(`/zd resume ${adoptedRun}`);
+  assert.equal(main().at(-1).pending?.gate?.id, "system", "The adopted run should reopen its open system gate");
+  assert.deepEqual(main().at(-1).decisions.map(item => [item.id, item.by]),
+    [["brief", "run-log"], ["taste", "run-log"], ["direction", "run-log"]]);
+  assert.equal(JSON.parse(await readFile(mirrorFile, "utf8")).pending.gate.id, "system", "The state should be mirrored into the run folder");
+  await client.close();
+  // While no session runs the workflow, the owner comments through a standalone board server.
+  const offlineComment = "Comment left while no session was running.";
+  const standalone = spawn("node", [join(copied, "skills/zerodesign/scripts/board-serve.mjs"), canvasPath], { stdio: ["ignore", "pipe", "inherit"] });
+  const standaloneUrl = await new Promise(resolve => createInterface({ input: standalone.stdout }).once("line", resolve));
+  const offline = await fetch(new URL("feedback", standaloneUrl), { method: "POST",
+    headers: { Origin: new URL(standaloneUrl).origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ card: "intro", body: offlineComment }) });
+  assert.equal(offline.status, 200);
+  const offlineId = (await offline.json()).id;
+  const stopped = new Promise(resolve => standalone.once("exit", resolve));
+  standalone.kill("SIGTERM");
+  await stopped;
+  client = startClient();
+  const beforeMirror = received.length;
+  await client.prompt(`/zd resume ${adoptedRun}`, false);
+  assert.equal(received.length, beforeMirror, "A fresh session shows the mirrored pending gate without calling the model");
+  const resumed = (await client.rpc("get_messages")).messages.findLast(message => message.customType === "zerodesign:pending");
+  assert(JSON.stringify(resumed?.content ?? "").includes(offlineComment), "Resume should announce a comment saved while no session ran the run");
+  assert(JSON.parse(await readFile(mirrorFile, "utf8")).canvasFeedback.some(item => item.id === offlineId));
+  await goAhead(1);
+  const continued = JSON.parse(await readFile(mirrorFile, "utf8"));
+  assert.equal(continued.decisions.find(item => item.id === "system")?.by, "owner-reply");
+  assert.equal(continued.pending?.gate?.id, "page");
+  assert.deepEqual(visited("adopted"), ["system", "page"]);
+  await client.prompt("/zd off", false);
+  assert.equal(JSON.parse(await readFile(mirrorFile, "utf8")).active, false);
   assert(!wireError, String(wireError));
 
   const before = (await readFile(hookLog, "utf8")).trim().split("\n").map(line => JSON.parse(line));
@@ -446,7 +500,7 @@ try {
   assert(states.some(state => state.brief === naturalRequest && state.ratings?.[0].ratings["20"] === 1),
     "The original chat brief and its large-board ratings should persist in the resumed run");
   assert.equal(states.at(-1).active, false);
-  console.log(`OMP installed-host checks passed: chat start, 20-option rating board across restart, canvas comment waking a turn, aliases, owner replies, gate approval, follow-up, revise, read-only modes, model routes, native parallel task, and payload refresh. Evidence: ${temporary}`);
+  console.log(`OMP installed-host checks passed: chat start, 20-option rating board across restart, canvas comment waking a turn, file-only run adoption and cross-session resume from the run folder, aliases, owner replies, gate approval, follow-up, revise, read-only modes, model routes, native parallel task, and payload refresh. Evidence: ${temporary}`);
 } finally {
   if (client) await client.close();
   server.stop(true);
