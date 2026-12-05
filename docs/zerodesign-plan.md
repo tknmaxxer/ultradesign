@@ -27,7 +27,7 @@ v0.0.40 dropped a "five-axis numbered interview" because short multiple-choice a
 | # | Stage | Owner does | Artifact | Gate |
 | --- | --- | --- | --- | --- |
 | 1 | `brief` | Answers fact questions (≤3, one at a time) | `brief.md`: visitors, the one thing each must do, real content inventory, constraints, success; facts vs hypotheses | `brief` |
-| 2 | `taste` | Picks on boards: likes and dislikes among real sites; A/B pairs on our content | Reference board, contrast-pair boards, `taste.md` (each rule → the pick that proved it) | `taste` |
+| 2 | `taste` | Rates any of 12–20 real sites from 1–5, then picks A/B pairs on our content | Rated reference board, `ratings.json`, contrast-pair boards, `taste.md` (each rule → the pick that proved it) | `taste` |
 | 3 | `direction` | Picks one of three rendered directions | Three directions on the same real content: hero + one key section at 1440 and 390, a 5–8 s motion recording each, one recommended | `direction` |
 | 4 | `system` | Looks at Storybook | `<project>-design` repo: `DESIGN.md`, tokens → `tokens.css`, React components with states, Storybook (foundations, states, full pages), `llms.txt`, drift tests | `system` |
 | 5 | `page` | Uses the built page in the browser | Section map (job + visual role + motion beat per section), the full page built from the system, motion with reduced-motion version | `page` |
@@ -41,9 +41,20 @@ Short depth (an existing design repo or a small screen): `brief → page → pol
 - Tool `zerodesign_checkpoint`: `status`, `start`, `scope`, `ask`, `board`, `gate`, `resolve`, `qa_round`, `complete`.
   - `start` — open a new run from the owner's ordinary chat request. It never replaces an unfinished run; `/zd <brief>` explicitly starts a new one.
   - `ask` — one fact question. Closed and menu shapes stay rejected here: facts are described.
-  - `board` — one pick: `{ artifact[], options: [{ id, label }], recommended, question }`. See [board size](../skills/zerodesign/references/asking.md#boards). Resolves as `picked` with the owner's verbatim reply and the extracted option IDs, or `follow_up`.
+  - `board` — `{ artifact[], options: [{ id, label }], recommended, question }`. For the first reference board, include `ratingDirectory` and share the returned loopback `ratingUrl`; submitting ratings records evidence and closes the board, without approving the gate. Later boards resolve as `picked` with the owner's verbatim reply and extracted option IDs, or `follow_up`. See [the taste procedure](../skills/zerodesign/prompts/02-taste.md).
   - `gate` — show the artifact, a one-line reason, ≤5 things to look at, one question. Any words that say go ahead approve it; the quote is still verbatim.
 - State version 4; v3 states (Ultradesign) are not restored.
+
+## Current development checkpoint
+
+Implementation baseline: commit `5303b06` on `main` (2026-12-05). The owner approved the shared review canvas after rejecting document-style layouts and warm backgrounds. The skill is a local, cross-host tool; the review canvas is its own interface, not the project site's design system.
+
+- **Shared surface:** [canonical workflow](../skills/zerodesign/SKILL.md#run-folder-and-scripts), [canvas renderer](../skills/zerodesign/scripts/board_canvas.py) and [template](../skills/zerodesign/assets/templates/board.html). Canvas, font, brand and card behavior are bundled; brief, rated/contrast, palette and direction generators supply content only.
+- **Evidence and decisions:** [rating procedure](../skills/zerodesign/prompts/02-taste.md). The loopback server saves `ratings.json`; OMP can record and resume the receipt, other hosts can read the file. Browser-local notes and card positions are not submitted feedback. Markdown, capture manifests and gate decisions remain authoritative.
+- **Verified:** [browser smoke](../tests/board-canvas-smoke.py) (three integration cases), palette provenance/escape regressions, all 25 adapter tests, installed OMP host checks (including 20 options across restart), three explicit ratings out of four captured previous designs with one skip, unscored contrast board, desktop and touch interaction. Test ratings are not owner taste evidence. Native iOS Safari and cross-device note sync were not tested.
+- **Next improvement (proposal, not implemented):** let the owner submit canvas feedback tied to a stable card or board identity, let each supported host consume it, and show the revised result on the same canvas without losing the review context. Start from the current renderer and rating receipt boundary rather than introducing another review surface. Preserve explicit gate approval and keep feedback separate from source content, ratings and approvals. Validate the real owner-to-agent-to-board round trip, including reload/reopen and the correct association with the original card. Do not infer an owner verdict from a test or a local draft.
+
+The manual self-test of the skill's board design finished its template implementation, not an entire six-stage site design. Its private run and exact owner decisions are recorded outside this repo. Start the next development task only after the owner requests it.
 
 ## Design repo contract
 
