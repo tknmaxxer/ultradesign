@@ -11,10 +11,12 @@ contract on top of them, in the repo the contract describes:
   colors       literal colours only under colors.palette; every other colour is a role pointing into it;
                component tokens use roles, never the palette
   typography   each level has fontFamily, fontSize, fontWeight and lineHeight, and only design.md keys
-  contrast     every component with backgroundColor and textColor reaches 4.5:1
+  contrast     every component with backgroundColor and textColor reaches 4.5:1, in every theme
+  motion       no motion.<x>Exit lasts longer than its motion.<x>Enter
   sections     the design.md sections plus Taste rules, Revisions, State matrix, Accessibility exceptions
   taste        each taste rule is confirmed, superseded by <decision>, or open
   revisions    each owner revision has a date, the owner's words, before → after and a derivation
+  contracts    every component in src/components has a `**Name** — purpose` block with "When not to use"
   states       every component in src/components has a matrix row; story IDs are full and exist in the
                built Storybook index; each state cell that is not n/a has a story named for that state
   a11y         every story that turns its a11y test to todo/off is listed under Accessibility exceptions
@@ -33,6 +35,8 @@ import sys
 
 import yaml
 
+from design_contract import Contract, Unreadable, contracts, leaves, norm, table
+
 SECTIONS = ["Overview", "Colors", "Typography", "Layout", "Elevation & Depth", "Shapes", "Motion & Micro-interaction",
             "Voice & Content Strategy", "Components", "Do's and Don'ts"]
 SUBSECTIONS = ["Taste rules", "Revisions", "State matrix", "Accessibility exceptions"]
@@ -47,70 +51,6 @@ NOT_HERE = re.compile(r"^(?:n/?a|—|-|none|no|not reachable|unreachable|via)\b"
 OPT_OUT = re.compile(r"a11y\s*:\s*\{[^}]*\btest\s*:\s*['\"](todo|off)['\"]")
 
 
-class Unreadable(Exception):
-    pass
-
-
-def norm(text):
-    return re.sub(r"[^a-z0-9&']+", " ", text.lower().replace("’", "'")).strip()
-
-
-def front_matter(text):
-    match = re.match(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", text, re.S)
-    if not match:
-        raise Unreadable("DESIGN.md must begin with --- delimited YAML front matter.")
-    data = yaml.safe_load(match[1])
-    if not isinstance(data, dict):
-        raise Unreadable("DESIGN.md front matter must be a mapping.")
-    return data, match[0].count("\n")
-
-
-def leaves(value, prefix):
-    if isinstance(value, dict):
-        for key, child in value.items():
-            yield from leaves(child, f"{prefix}.{key}")
-    else:
-        yield prefix, value
-
-
-def headings(lines):
-    """[(level, title, line number)] outside fenced code."""
-    found, fenced = [], False
-    for number, line in enumerate(lines, 1):
-        if line.startswith("```"):
-            fenced = not fenced
-        match = None if fenced else re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", line)
-        if match:
-            found.append((len(match[1]), match[2], number))
-    return found
-
-
-def section(lines, marks, title, level):
-    """(first body line index, lines) of a heading's body up to the next heading at the same or a higher level."""
-    for index, (depth, name, number) in enumerate(marks):
-        if depth == level and norm(name) == norm(title):
-            end = next((n for d, _, n in marks[index + 1:] if d <= level), len(lines) + 1)
-            return number, lines[number:end - 1]
-    return None, None
-
-
-def table(body):
-    """Rows of the first Markdown table in body as lists of cells, with their offsets."""
-    rows, started = [], False
-    for offset, line in enumerate(body):
-        if line.strip().startswith("|"):
-            cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-            if not started:
-                started, header = True, cells
-                continue
-            if all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
-                continue
-            rows.append((offset, cells))
-        elif started:
-            break
-    return (header, rows) if started else (None, [])
-
-
 def luminance(hex_value):
     value = hex_value.lstrip("#")
     if len(value) in (3, 4):
@@ -122,21 +62,17 @@ def luminance(hex_value):
 
 def check(repo, index_path):
     findings = []
-    design_path = repo / "DESIGN.md"
-    if not design_path.is_file():
-        raise Unreadable(f"{design_path} does not exist.")
-    text = design_path.read_text(encoding="utf-8")
-    data, body_start = front_matter(text)
-    lines = text.splitlines()
+    contract = Contract(repo)
+    data, body_start = contract.data, contract.body_start
     report = lambda rule, line, message: findings.append({"rule": rule, "line": line, "message": message})
 
     # Tokens: two colour layers, complete type levels, contrast of component pairs.
     tokens = {path: value for path, value in leaves(data, "") for path in [path.lstrip(".")]}
-    def resolve(value, depth=0):
+    def resolve(value, values, depth=0):
         match = REFERENCE.match(value) if isinstance(value, str) else None
         if not match or depth > 10:
             return value
-        return resolve(tokens.get(match[1], value), depth + 1)
+        return resolve(values.get(match[1], value), values, depth + 1)
 
     colors = data.get("colors") if isinstance(data.get("colors"), dict) else {}
     if not isinstance(colors.get("palette"), dict) or not colors["palette"]:
@@ -173,6 +109,15 @@ def check(repo, index_path):
                 report("typography", 1, f"{name} uses {', '.join(sorted(set(spec) - TYPE_KEYS))}; design.md keys are {', '.join(sorted(TYPE_KEYS))}.")
             if TYPE_REQUIRED - set(spec):
                 report("typography", 1, f"{name} lacks {', '.join(sorted(TYPE_REQUIRED - set(spec)))}.")
+    # A dark theme overrides every role, so no role silently keeps its light value on a dark ground.
+    dark = colors.get("dark") if isinstance(colors.get("dark"), dict) else {}
+    if dark:
+        light_roles = {key for key, value in colors.items() if key not in ("palette", "dark") and not isinstance(value, dict)}
+        if light_roles - set(dark):
+            report("colors", 1, f"colors.dark lacks {', '.join(sorted(light_roles - set(dark)))}; give every role its dark value.")
+    themes = [("", tokens)]
+    if dark:
+        themes.append((" (dark)", {**tokens, **{f"colors.{key}": value for key, value in dark.items()}}))
     components = data.get("components") if isinstance(data.get("components"), dict) else {}
     pairs = 0
     for name, spec in components.items():
@@ -182,30 +127,44 @@ def check(repo, index_path):
             value = spec.get(key)
             if isinstance(value, str) and (value.startswith("{colors.palette.") or LITERAL.match(value.strip())):
                 report("colors", 1, f"components.{name}.{key} uses {value}; components take colour roles, not the palette.")
-        background, foreground = (resolve(spec.get(key)) for key in ("backgroundColor", "textColor"))
-        if background is None or foreground is None:
+        if spec.get("backgroundColor") is None or spec.get("textColor") is None:
             continue
         pairs += 1
-        if not all(isinstance(v, str) and re.fullmatch(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})", v) for v in (background, foreground)):
-            report("contrast", 1, f"components.{name}: contrast needs opaque hex colours, got {foreground} on {background}.")
-            continue
-        light, dark = sorted((luminance(background), luminance(foreground)), reverse=True)
-        ratio = (light + 0.05) / (dark + 0.05)
-        if ratio < 4.5:
-            report("contrast", 1, f"components.{name}: {foreground} on {background} is {ratio:.2f}:1; text needs 4.5:1.")
+        for theme, values in themes:
+            background, foreground = (resolve(spec[key], values) for key in ("backgroundColor", "textColor"))
+            if not all(isinstance(v, str) and re.fullmatch(r"#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})", v) for v in (background, foreground)):
+                report("contrast", 1, f"components.{name}{theme}: contrast needs opaque hex colours, got {foreground} on {background}.")
+                continue
+            light, shade = sorted((luminance(background), luminance(foreground)), reverse=True)
+            ratio = (light + 0.05) / (shade + 0.05)
+            if ratio < 4.5:
+                report("contrast", 1, f"components.{name}{theme}: {foreground} on {background} is {ratio:.2f}:1; text needs 4.5:1.")
     if not pairs:
         report("contrast", 1, "No component pairs backgroundColor with textColor, so no contrast is checked; bind the main surfaces and actions.")
 
+    # Exits are faster than entrances, as a token fact rather than a prose claim.
+    motion = data.get("motion") if isinstance(data.get("motion"), dict) else {}
+    def milliseconds(value):
+        match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*(ms|s)", str(resolve(value, tokens)).strip())
+        return float(match[1]) * (1 if match[2] == "ms" else 1000) if match else None
+    for name, behaviour in motion.items():
+        partner = name[:-4] + "Enter" if name.endswith("Exit") else None
+        if not partner or not isinstance(behaviour, dict) or not isinstance(motion.get(partner), dict):
+            continue
+        leave, enter = milliseconds(behaviour.get("duration")), milliseconds(motion[partner].get("duration"))
+        if leave is not None and enter is not None and leave > enter:
+            report("motion", 1, f"motion.{name} lasts {leave:g}ms, longer than motion.{partner} ({enter:g}ms); exits are faster than entrances.")
+
     # Prose sections.
-    marks = headings(lines)
+    section = contract.section
     for title in SECTIONS:
-        if section(lines, marks, title, 2)[0] is None:
+        if section(title, 2)[0] is None:
             report("sections", body_start, f"Missing section: ## {title}")
     for title in SUBSECTIONS:
-        if section(lines, marks, title, 3)[0] is None:
+        if section(title, 3)[0] is None:
             report("sections", body_start, f"Missing section: ### {title}")
 
-    start, body = section(lines, marks, "Taste rules", 3)
+    start, body = section("Taste rules", 3)
     if body is not None:
         _, rows = table(body)
         if not rows and not re.search(r"\bnone\b", " ".join(body), re.I):
@@ -215,7 +174,7 @@ def check(repo, index_path):
             if not (status == "confirmed" or status == "open" or re.match(r"superseded by \S", status)):
                 report("taste", start + offset + 1, f"{cells[0]}: status must be confirmed, open or 'superseded by <decision>', not {cells[1] if len(cells) > 1 else 'empty'!r}.")
 
-    start, body = section(lines, marks, "Revisions", 3)
+    start, body = section("Revisions", 3)
     if body is not None:
         _, rows = table(body)
         if not rows and not re.search(r"\bnone\b", " ".join(body), re.I):
@@ -224,14 +183,14 @@ def check(repo, index_path):
             if len(cells) < 4 or not all(cells[:4]) or not re.search(r"→|->", cells[2]):
                 report("revisions", start + offset + 1, "A revision needs the date, the owner's words, before → after and how the value was derived.")
 
-    start, body = section(lines, marks, "Do's and Don'ts", 2)
+    start, body = section("Do's and Don'ts", 2)
     if body is not None:
         refusals = [line for line in body if re.match(r"^\s*[-*]\s+(?:\*\*)?(don't|do not|never|no)\b", line, re.I)]
         if len(refusals) < 3:
             report("refusals", start, f"Do's and Don'ts names {len(refusals)} refusals; name at least three, each with what motivated it.")
 
     # State matrix against components and the built Storybook.
-    start, body = section(lines, marks, "State matrix", 3)
+    start, body = section("State matrix", 3)
     story_ids = None
     if index_path.is_file():
         story_ids = set(json.loads(index_path.read_text(encoding="utf-8")).get("entries", {}))
@@ -271,17 +230,20 @@ def check(repo, index_path):
                     if not any(word in story.split("--", 1)[-1] for story in real for word in words):
                         report("states", line, f"{component}: {header[columns.index(column)]} is {cell!r} but no story is named for it "
                                f"({'/'.join(words)}) or cited in the cell.")
-    sources = repo / "src" / "components"
-    for path in sorted(sources.rglob("*.tsx")) if sources.is_dir() else []:
-        name = path.stem
-        if (not re.match(r"^[A-Z][A-Za-z0-9]*$", name) or path.name.endswith((".stories.tsx", ".test.tsx"))
-                or any(part.startswith("_") for part in path.relative_to(sources).parts)):
-            continue
+    # Every public component has a matrix row and a contract block an agent can read (llms.txt is built from it).
+    components_start, components_body = section("Components", 2)
+    described = contracts(components_body)
+    for name, path in contract.components().items():
         if not any(re.search(rf"\b{re.escape(name)}\b", component) for component in rows_by_component):
             report("states", start or body_start, f"{path.relative_to(repo)}: component {name} has no State matrix row.")
+        block = described.get(name)
+        if not block:
+            report("contracts", components_start or body_start, f"{name}: no `**{name}** — purpose` block under ## Components.")
+        elif not block["avoid"]:
+            report("contracts", components_start + block["offset"] + 1, f"{name}: the block lacks '- When not to use:'.")
 
     # Accessibility opt-outs must be listed.
-    start, body = section(lines, marks, "Accessibility exceptions", 3)
+    start, body = section("Accessibility exceptions", 3)
     listed = set()
     if body is not None:
         for _, cells in table(body)[1]:

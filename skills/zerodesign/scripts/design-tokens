@@ -84,7 +84,17 @@ def css_key(path):
 
 
 def compile_design(design):
-    """Return CSS and {group: [{path, value, resolved, css}]} with emitted leaves only."""
+    """Return CSS and {group: [{path, value, resolved, css}]} with emitted leaves only.
+
+    `colors.dark` overrides colour roles for the dark theme (design.md's optional theme sub-map); it emits the
+    same role properties under prefers-color-scheme and [data-theme="dark"], never `--color-dark-*`.
+    """
+    dark = {}
+    if isinstance(design.get("colors"), dict) and "dark" in design["colors"]:
+        dark = design["colors"]["dark"]
+        if not isinstance(dark, dict) or not dark or any(isinstance(value, dict) for value in dark.values()):
+            raise DesignError("colors.dark must map colour roles to values.")
+        design = {**design, "colors": {k: v for k, v in design["colors"].items() if k != "dark"}}
     sources = {}
 
     def collect(value, path, depth=0, ancestors=()):
@@ -173,6 +183,31 @@ def compile_design(design):
     css = "/* Generated from DESIGN.md by design-tokens. Edit DESIGN.md, not this file. */\n:root {\n"
     css += "".join(f"  {prop}: {entry[1]};\n" for prop, entry in sorted(variables.items()))
     css += "}\n"
+    themed = []
+    for key in sorted(dark):
+        role, raw = f"colors.{key}", dark[key]
+        if not KEY.fullmatch(key) or role not in sources or isinstance(sources[role], dict) or key == "palette":
+            raise DesignError(f"colors.dark.{key} must override an existing colour role.")
+        if not isinstance(raw, str):
+            raise DesignError(f"colors.dark.{key} must be a colour or a reference.")
+        target = REFERENCE.fullmatch(raw)
+        if target:
+            if not target[1].startswith("colors.") or target[1] not in sources:
+                raise DesignError(f"colors.dark.{key} must reference a colour token: {raw}")
+            value, resolved = f"var({css_key(target[1])})", resolve(target[1])
+        else:
+            if not raw.strip() or re.search(r"[{};<>\\\x00-\x1f\x7f]|/\*|\*/|(?:url|expression)\s*\(", raw, re.I):
+                raise DesignError(f"Unsafe or malformed CSS value at colors.dark.{key}: {raw!r}")
+            value = resolved = raw
+        themed.append((css_key(role), value))
+        catalog["colors"].append({"path": f"colors.dark.{key}", "value": raw, "resolved": resolved,
+                                  "css": css_key(role), "theme": "dark"})
+    if themed:
+        body = "".join(f"  {prop}: {value};\n" for prop, value in themed)
+        # The system preference applies unless the page pins a theme; an explicit data-theme always wins.
+        css += ('@media (prefers-color-scheme: dark) {\n  :root:not([data-theme="light"]) {\n'
+                + "".join(f"  {line}\n" for line in body.splitlines()) + "  }\n}\n")
+        css += ':root[data-theme="dark"] {\n' + body + "}\n"
     motion = catalog["motion"]
     if any(entry["path"] in ("motion.duration", "motion.easing") for entry in motion):
         raise DesignError("motion.duration and motion.easing must be token groups.")

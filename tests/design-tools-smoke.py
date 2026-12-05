@@ -156,7 +156,9 @@ class DesignTools(unittest.TestCase):
             "export default {}\nexport const Primary = {}\nexport const Flow = { parameters: { a11y: { test: 'todo' } } }\n")
         findings = self.check(repo, 1)
         rules = {rule for rule, _ in findings}
-        self.assertEqual(rules, {"colors", "typography", "contrast", "sections", "taste", "revisions", "refusals", "states", "a11y"})
+        self.assertEqual(rules, {"colors", "typography", "contrast", "sections", "taste", "revisions", "refusals", "states",
+                                 "contracts", "a11y"})
+        self.assertIn("Card: no `**Card** — purpose` block", "\n".join(message for _, message in findings))
         messages = "\n".join(message for _, message in findings)
         for expected in ["glow", "components.card.textColor uses {colors.palette.ink}", "typography.label uses size",
                          "typography.label lacks fontWeight", "components.page: #8a94a3 on #f7f8fa is", "## Shapes",
@@ -170,6 +172,70 @@ class DesignTools(unittest.TestCase):
         self.assertNotIn("a11y", {rule for rule, _ in self.check(repo, 1)})
         (repo / "storybook-static/index.json").unlink()
         self.assertIn("build Storybook", "\n".join(message for _, message in self.check(repo, 1)))
+
+    def test_design_index_writes_llms_txt_from_the_contract_and_detects_drift(self):
+        repo = self.design_repo()
+        (repo / "AGENTS.md").write_text("# Agents\n")
+        self.run_cli("design-index", repo, "--check", expected=1)
+        self.run_cli("design-index", repo)
+        index = (repo / "llms.txt").read_text()
+        for expected in [
+            "# System specimen design system",
+            "- [AGENTS.md](AGENTS.md): ", "- [DESIGN.md](DESIGN.md): ",
+            "- Colour roles: canvas, surface, text, muted, stroke, primary, primaryPressed, onPrimary, error. Use var(--color-<role>).",
+            "Never use var(--color-palette-*)",
+            "- [Button](src/components/Button/Button.tsx): the one action a region asks for",
+            "Not for: navigation (use a link); toggling a setting.",
+            "Stories: components-button--primary, components-button--hover",
+            "- Don't reach into `colors.palette` from components; add a role.",
+        ]:
+            self.assertIn(expected, index)
+        self.assertNotIn("Measure", index)
+        self.assertNotIn("taste.md", index.split("## Tokens")[0].split("## Files")[1])
+        self.assertIn("- Motion behaviours: stateChange, surfaceEnter, surfaceExit.", index)
+        self.run_cli("design-index", repo, "--check")
+        design = repo / "DESIGN.md"
+        slow_exit = design.read_text().replace('  surfaceExit:\n    duration: "{motion.duration.short}"',
+                                               '  surfaceExit:\n    duration: "{motion.duration.signature}"')
+        design.write_text(slow_exit)
+        self.assertIn("motion.surfaceExit lasts 700ms, longer than motion.surfaceEnter (240ms)",
+                      "\n".join(message for _, message in self.check(repo, 1)))
+        self.run_cli("design-tokens", design, "--out", repo / "t.css", "--catalog", repo / "c.json")
+        self.assertIn("--motion-surface-exit-duration: var(--motion-duration-signature);", (repo / "t.css").read_text())
+        design.write_text(slow_exit.replace('duration: "{motion.duration.signature}"', 'duration: "{motion.duration.short}"'))
+        design.write_text(design.read_text().replace("- When not to use: navigation (use a link)", "- When not to use: links"))
+        self.run_cli("design-index", repo, "--check", expected=1)
+
+    def test_dark_theme_overrides_roles_and_is_checked_in_both_themes(self):
+        repo = self.design_repo()
+        design = repo / "DESIGN.md"
+        night = {"canvas": "night", "surface": "nightRaised", "text": "moon", "muted": "moonMuted", "stroke": "moonMuted",
+                 "primary": "sky", "primaryPressed": "skyDeep", "onPrimary": "night", "error": "coral"}
+        palette = ('    night: "#0f141c"\n    nightRaised: "#18202b"\n    moon: "#eef2f7"\n    moonMuted: "#a9b4c2"\n'
+                   '    sky: "#8ab4ff"\n    skyDeep: "#a8c7ff"\n    coral: "#ff9b8f"\n')
+        dark = "  dark:\n" + "".join(f'    {role}: "{{colors.palette.{name}}}"\n' for role, name in night.items())
+        source = design.read_text().replace('    rust: "#a51d2d"\n', '    rust: "#a51d2d"\n' + palette)
+        source = source.replace('  error: "{colors.palette.rust}"\n', '  error: "{colors.palette.rust}"\n' + dark)
+        design.write_text(source)
+        self.assertEqual(self.check(repo, 0), [])
+        css, catalog, ts = repo / "tokens.css", repo / "catalog.json", repo / "tokens.ts"
+        self.run_cli("design-tokens", design, "--out", css, "--catalog", catalog, "--ts", ts)
+        text = css.read_text()
+        self.assertNotIn("--color-dark-", text)
+        self.assertIn('@media (prefers-color-scheme: dark) {\n  :root:not([data-theme="light"]) {\n    --color-canvas: var(--color-palette-night);', text)
+        self.assertIn(':root[data-theme="dark"] {\n  --color-canvas: var(--color-palette-night);', text)
+        self.assertIn("--color-surface: var(--color-palette-paper);", text.split("}")[0])
+        entry = next(e for e in json.loads(catalog.read_text())["colors"] if e["path"] == "colors.dark.surface")
+        self.assertEqual((entry["css"], entry["resolved"], entry["theme"]), ("--color-surface", "#18202b", "dark"))
+        self.assertIn('"surface": "#18202b"', ts.read_text())
+
+        design.write_text(source.replace('    muted: "{colors.palette.moonMuted}"\n', ""))
+        self.assertIn("colors.dark lacks muted", "\n".join(m for _, m in self.check(repo, 1)))
+        design.write_text(source.replace('    text: "{colors.palette.moon}"\n', '    text: "{colors.palette.nightRaised}"\n'))
+        self.assertIn("components.card (dark): #18202b on #18202b", "\n".join(m for _, m in self.check(repo, 1)))
+        design.write_text(source.replace("  dark:\n", "  dark:\n    glow: \"{colors.palette.sky}\"\n"))
+        self.assertIn("must override an existing colour role",
+                      self.run_cli("design-tokens", design, "--out", css, "--catalog", catalog, expected=2).stderr)
 
     def test_nested_chain_composite_and_virtual_leaf_are_emitted(self):
         self.generate("""colors:

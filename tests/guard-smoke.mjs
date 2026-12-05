@@ -93,6 +93,55 @@ export function App() { return <main><Hero /></main>; }`;
   await put('src/motion/entrance.ts', 'export const available = true;');
   await put('src/scenes/Scene.tsx', 'export const Scene = () => <div />;');
   run(0, 'optional entries preserve old config');
+
+  // Values DESIGN.md owns: palette reach-through and free spacing, radius, motion, shadow and opacity literals.
+  await put('generated/tokens.css', `:root { --color-palette-blue: #174ea6; --color-action: var(--color-palette-blue);
+  --space-md: 1rem; --radius-control: 0.5rem; --motion-duration-quick: 110ms; --component-card-shadow: 0 1px 2px var(--color-action); }`);
+  const css = `.hero { color: var(--color-action); padding: var(--space-md); gap: 0; margin: calc(var(--space-md) * 2) auto;
+  border-radius: var(--radius-control); transition: opacity var(--motion-duration-quick); opacity: 1;
+  box-shadow: var(--component-card-shadow); max-width: 36rem; }
+@media (prefers-reduced-motion: reduce) { * { transition-duration: 0.001ms !important; animation-delay: 0s !important; } }`;
+  await put('src/system/Hero.module.css', css);
+  run(0, 'tokenized component CSS passes');
+  for (const declaration of [
+    'color: var(--color-palette-blue);', 'padding: 12px;', 'gap: 0.75rem;', 'margin: var(--space-md, 12px);',
+    'border-radius: 30px;', 'transition: opacity 200ms;', 'animation-duration: .3s;',
+    'box-shadow: 0 2px 6px var(--color-action);', 'opacity: 0.38;', 'stroke-width: 0.35;',
+  ]) {
+    await put('src/system/Hero.module.css', css.replace('max-width: 36rem;', `max-width: 36rem; ${declaration}`));
+    run(1, `owned literal rejected: ${declaration}`);
+  }
+  await put('src/system/Hero.module.css', css);
+  await put('src/system/Hero.tsx', system + '\nexport const Mark = () => <svg><path fill="var(--color-palette-blue)" /></svg>;');
+  run(1, 'palette paint rejected in JSX');
+  await put('src/system/Hero.tsx', system + '\nexport const Mark = () => <svg><path fill="var(--color-action)" /></svg>;');
+  run(0, 'role paint accepted in JSX');
+  await put('src/motion/entrance.ts', "export const glow = 'var(--color-palette-blue)';");
+  run(1, 'palette string rejected in JS');
+  await put('src/motion/entrance.ts', 'export const available = true;');
+
+  // Stories are the owner's review surface and follow the product's value rules.
+  await mkdir(path.join(root, 'stories'));
+  config.storySources = 'stories';
+  await configure();
+  const story = `import { Hero } from '../src/system/Hero';
+export default { title: 'Hero' };
+export const Default = () => <div className="frame"><Hero /></div>;`;
+  await put('stories/Hero.stories.tsx', story);
+  await put('stories/Docs.mdx', '# Docs\n\n<div style={{ padding: 13 }} />');
+  await put('stories/specimens.css', '.frame { max-width: 22rem; padding: var(--space-md); }');
+  run(0, 'stories composing system components pass; MDX docs are left to Storybook tests');
+  await put('stories/specimens.css', '.frame { padding: 12px; }');
+  run(1, 'story CSS literal rejected');
+  await put('stories/specimens.css', '.frame { padding: var(--space-md); }');
+  await put('stories/Hero.stories.tsx', story.replace('className="frame"', 'style={{ padding: 8 }}'));
+  run(1, 'story inline style rejected');
+  await put('stories/Hero.stories.tsx', story.replace('<Hero />', '<button>Go</button>'));
+  run(1, 'story native control rejected');
+  await put('stories/Hero.stories.tsx', story);
+  config.storySources = 'src/system';
+  await configure();
+  run(2, 'storySources must sit outside sources');
   console.log(`Guard fixture: ${cases} cases passed.`);
 } finally {
   await rm(root, { recursive: true, force: true });

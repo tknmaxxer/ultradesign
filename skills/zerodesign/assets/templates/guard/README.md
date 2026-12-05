@@ -1,6 +1,6 @@
 # Renderer guard
 
-Copy `check.mjs`, `stylelint.config.mjs`, `eslint.config.mjs`, and this README into the app as `guard/`. Add `zd-guard.config.json` at the app root. `tokens`, `sources`, `systemEntries` and `fontFaces` are required; `motionEntries` and `sceneEntries` are optional arrays, defaulting to empty:
+Copy `check.mjs`, `stylelint.config.mjs`, `eslint.config.mjs`, and this README into the app as `guard/`. Add `zd-guard.config.json` at the app root. `tokens`, `sources`, `systemEntries` and `fontFaces` are required; `motionEntries` and `sceneEntries` are optional arrays, defaulting to empty; `storySources` is an optional directory outside `sources`:
 
 ```json
 {
@@ -9,6 +9,7 @@ Copy `check.mjs`, `stylelint.config.mjs`, `eslint.config.mjs`, and this README i
   "systemEntries": ["src/catalog", "src/system/index.tsx"],
   "motionEntries": ["src/motion"],
   "sceneEntries": ["src/scenes"],
+  "storySources": "stories",
   "fontFaces": ["Instrument Sans"]
 }
 ```
@@ -20,6 +21,10 @@ Install app development dependencies with its existing package manager: `eslint`
 Run `node guard/check.mjs .` from the app, or `node /path/to/guard/check.mjs /path/to/app`. Set the app's `prebuild` script to `node guard/check.mjs .` (chain an existing prebuild rather than replacing it).
 
 Only the exact `tokens` file is exempt from linting; its custom properties supply the token allowlist. Regenerate it from `DESIGN.md` and check freshness with `design-tokens --check` separately. Other source CSS rejects hex, rgb/rgba/hsl/hsla colors, px font sizes, font shorthands, and generated namespace redeclarations or `@property` registrations. Font families require exactly one generated `var(--*-font-family)` without fallbacks; font-size variables must be generated `--*-font-size` tokens. Any generated namespace is allowed, including component typography tokens. Other font-size units and CSS-wide reset keywords remain valid. `fontFaces` allows the listed literal family names only inside `@font-face`.
+
+Values `DESIGN.md` owns are rejected as literals in source CSS, so they cannot drift from the contract: margins, paddings and gaps in `px`, `rem`, `em` or `ch` (use `var(--space-*)`); radii (use `var(--radius-*)`); transition and animation durations and delays (use `var(--motion-duration-*)`; sub-millisecond values stay allowed for the reduced-motion reset); `box-shadow` lengths (shadows are `components.*` tokens); and `opacity`, `fill-opacity`, `stroke-opacity`, `stop-opacity` and `stroke-width` numbers other than 0 and 1 (promote them to `components.*`). Zero, percentages and layout sizes such as `max-width` stay free. Colour tokens under `--color-palette-*` are the primitive layer: CSS, JSX paint and JS strings must use a role token instead.
+
+`storySources` puts Storybook story files under the same rules as product code, because stories are the owner's review surface: no inline `style`, no native controls outside the system, no owned literals in story CSS. Storybook MDX docs are skipped here; the Storybook tests check them.
 
 JS/TS rejects `<style>`, font-size/family attributes, and untokenized JSX paint. Outside motion and scene entries it also rejects JSX `style`, `.style` access, animation scheduling and motion/scene library imports. Paint accepts declared `var(--color-*)` tokens, `none`, `currentColor`, `transparent`, `inherit`, or `url(#id)`. Motion and scene entries may pass computed token values to paint props. Product JSX must import components through system entries; native `button`, `input`, `select`, `textarea`, and `summary` controls belong inside the system. Locally defined components may compose native layout. React `Fragment`, `StrictMode`, `Suspense`, `Profiler`, `Activity`, and `ViewTransition`, plus the official named `@a2ui/react` `A2uiSurface`, are infrastructure exceptions. System code may import Base UI or other libraries while obeying styling rules. Product prop spreads and all `createElement` calls are rejected; system and visual code may forward props.
 

@@ -74,6 +74,19 @@ motion:
       standard: cubic-bezier(0.4, 0.14, 0.3, 1)
       entrance: cubic-bezier(0, 0, 0.3, 1)
       exit: cubic-bezier(0.4, 0.14, 1, 1)
+  # Purpose-named behaviours (design.md's motion shape) built from the scale. An ...Exit never outlasts its ...Enter.
+  stateChange:
+    duration: "{motion.duration.quick}"
+    delay: 0ms
+    timingFunction: "{motion.easing.productive.standard}"
+  surfaceEnter:
+    duration: "{motion.duration.medium}"
+    delay: 0ms
+    timingFunction: "{motion.easing.productive.entrance}"
+  surfaceExit:
+    duration: "{motion.duration.short}"
+    delay: 0ms
+    timingFunction: "{motion.easing.productive.exit}"
 # Component tokens bind roles to parts. Every text-on-background pair here is contrast-checked.
 components:
   button-primary:
@@ -139,7 +152,7 @@ Every value an owner gate changed after the direction was approved, so no value 
 
 ## Colors
 
-Two layers. `colors.palette` holds the only literal colours; every other colour is a role that points at it. Screens and components use roles (`var(--color-text)`); `primary` is the key colour of the main action, as design.md expects. Never `var(--color-palette-*)`. A new need gets a new role, not a palette reach-through.
+Two layers. `colors.palette` holds the only literal colours; every other colour is a role that points at it. Screens and components use roles (`var(--color-text)`); `primary` is the key colour of the main action, as design.md expects. Never `var(--color-palette-*)`. A new need gets a new role, not a palette reach-through. A dark theme is `colors.dark`: every role again, each pointing at a palette colour; `design-tokens` emits it as the same role properties under `prefers-color-scheme: dark` and `[data-theme="dark"]`, and `design-check` checks the component pairs in both themes.
 
 | Role | Job | Pairs with (min contrast) |
 | --- | --- | --- |
@@ -172,7 +185,7 @@ Radius roles (`rounded.*`) and which parts use which. Nested radii shrink by the
 
 ## Motion & Micro-interaction
 
-The six `motion.duration.*` tokens are the only duration scale. `motion.easing.productive.*` serves frequent task feedback; `motion.easing.expressive.*` serves the one or two signature sequences. Repeated daily interactions stay below 150 ms; exits are faster than entrances. One focal point at a time; stagger by reading hierarchy. Reduced motion keeps every piece of information and the task without spatial travel.
+The six `motion.duration.*` tokens are the only duration scale. Components animate through purpose-named behaviours (`motion.stateChange`, `motion.surfaceEnter`, `motion.surfaceExit`, …) that pick from it: `var(--motion-surface-exit-duration)`, never a raw scale step chosen ad hoc. `motion.easing.productive.*` serves frequent task feedback; `motion.easing.expressive.*` serves the one or two signature sequences. Repeated daily interactions stay below 150 ms; exits are faster than entrances. One focal point at a time; stagger by reading hierarchy. Reduced motion keeps every piece of information and the task without spatial travel.
 
 Name two or three behaviours from the brand idea. Each row states both directions: what opens must say how it closes.
 
@@ -189,12 +202,15 @@ Name two or three behaviours from the brand idea. Each row states both direction
 
 Only what the brief's pages need, inventoried from the approved direction's screens. Each component takes values from `generated/tokens.css` and lives in `src/components/`.
 
-**Name / responsibility:** (repeat per component)
+One block per component, in this shape; `design-index` builds `llms.txt` from these lines.
 
-- When to use / when not to use:
-- Slots, variants and combinations that are not allowed:
-- Keyboard, focus and semantics:
-- Motion trigger and reduced-motion outcome:
+**Button** — the one action a region asks for: primary for the main task, secondary beside it.
+
+- When to use: submitting, confirming, starting the region's task.
+- When not to use: navigation (use a link); toggling a setting.
+- Slots, variants and combinations that are not allowed: one primary per region; no icon-only primary.
+- Keyboard, focus and semantics: native `button`; Enter and Space; visible focus ring.
+- Motion trigger and reduced-motion outcome: pressed colour within `motion.duration.instant`; unchanged.
 
 ### State matrix
 

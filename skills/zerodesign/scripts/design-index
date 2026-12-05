@@ -1,0 +1,121 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.10"
+# dependencies = ["PyYAML==6.0.3"]
+# ///
+"""Write a design repo's llms.txt from its DESIGN.md, so the agent index never drifts from the contract.
+
+An agent building a page reads llms.txt first: the read order, the files that exist, how tokens are named,
+each component's job, when not to use it, its file and its stories, and the refusals. All of it comes from
+DESIGN.md (front matter, `**Name** — purpose` blocks, the State matrix, Do's and Don'ts) and src/components.
+
+  scripts/design-index <design-repo>          write <design-repo>/llms.txt
+  scripts/design-index <design-repo> --check  exit 1 when llms.txt is missing or stale
+
+Exit 0 written or fresh; 1 stale; 2 unreadable input.
+"""
+
+import argparse
+from pathlib import Path
+import re
+import sys
+
+import yaml
+
+from design_contract import Contract, Unreadable, contracts
+
+FILES = [
+    ("AGENTS.md", "what this repo owns, its commands and gotchas"),
+    ("DESIGN.md", "the contract: every value (front matter) and every rule"),
+    ("taste.md", "why: the owner's proven taste rules behind DESIGN.md"),
+    ("brief.md", "who the pages are for and what they must do"),
+    ("generated/tokens.css", "CSS custom properties for every token; import once"),
+    ("generated/catalog.generated.json", "every token with its CSS name and resolved value"),
+    ("generated/tokens.ts", "resolved colours and motion for JS"),
+]
+
+
+def keys(group, skip=()):
+    return [key for key in (group or {}) if key not in skip] if isinstance(group, dict) else []
+
+
+def build(contract):
+    data = contract.data
+    name = data.get("name", contract.repo.name)
+    lines = [f"# {name} design system", ""]
+    if isinstance(data.get("description"), str):
+        lines += [f"> {data['description'].strip()}", ""]
+    lines += [
+        "Read in this order before building a page: AGENTS.md, DESIGN.md, taste.md, then the components below.",
+        "Values live only in DESIGN.md. A page composes these components and uses these tokens; it never writes a colour,",
+        "size, radius, shadow or duration literal. A missing value is added to DESIGN.md and regenerated.",
+        "",
+        "## Files",
+        "",
+    ]
+    lines += [f"- [{path}]({path}): {job}" for path, job in FILES if (contract.repo / path).is_file()]
+    colors = data.get("colors") if isinstance(data.get("colors"), dict) else {}
+    roles = keys(colors, ("palette", "dark"))
+    groups = [
+        ("Colour roles", roles, "var(--color-<role>)"),
+        ("Type levels", keys(data.get("typography")), "var(--type-<level>-font-size), -font-family, -font-weight, -line-height"),
+        ("Spacing", keys(data.get("spacing")), "var(--space-<step>)"),
+        ("Radius", keys(data.get("rounded")), "var(--radius-<shape>)"),
+        ("Motion behaviours", keys(data.get("motion"), ("duration", "easing")),
+         "var(--motion-<behaviour>-duration), -delay and -timing-function"),
+        ("Motion durations", keys((data.get("motion") or {}).get("duration")), "var(--motion-duration-<step>) only inside a behaviour"),
+        ("Component tokens", keys(data.get("components")), "var(--component-<part>-<property>)"),
+    ]
+    lines += ["", "## Tokens", ""]
+    lines += [f"- {label}: {', '.join(items)}. Use {usage}." for label, items, usage in groups if items]
+    if "palette" in colors:
+        lines.append("- Never use var(--color-palette-*) in a page or component; the palette only feeds the roles.")
+    if isinstance(colors.get("dark"), dict):
+        lines.append('- Dark theme: the same role properties change under prefers-color-scheme: dark and [data-theme="dark"].')
+    lines += ["", "## Components", ""]
+    _, body = contract.section("Components", 2)
+    described = contracts(body)
+    stories = contract.state_rows()
+    for component, path in contract.components().items():
+        block = described.get(component, {})
+        ids = next((found for row, found in stories.items() if re.search(rf"\b{re.escape(component)}\b", row)), [])
+        parts = [f"- [{component}]({path.relative_to(contract.repo)}): {block.get('purpose', 'no contract block')}"]
+        if block.get("use"):
+            parts.append(f"Use: {block['use']}")
+        if block.get("avoid"):
+            parts.append(f"Not for: {block['avoid']}")
+        if ids:
+            parts.append(f"Stories: {', '.join(ids)}")
+        lines.append(" ".join(parts))
+    _, refusals = contract.section("Do's and Don'ts", 2)
+    items = [line.strip() for line in refusals or [] if re.match(r"^\s*[-*]\s+", line)]
+    if items:
+        lines += ["", "## Do's and Don'ts", "", *items]
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("repo")
+    parser.add_argument("--check", action="store_true", help="read-only: exit 1 when llms.txt is missing or stale")
+    args = parser.parse_args()
+    try:
+        contract = Contract(Path(args.repo).resolve())
+        text = build(contract)
+        target = contract.repo / "llms.txt"
+        if args.check:
+            if not target.is_file() or target.read_text(encoding="utf-8") != text:
+                print(f"design-index: {target} is missing or stale; run design-index.", file=sys.stderr)
+                return 1
+            print(f"design-index: {target} is fresh.")
+        else:
+            target.write_text(text, encoding="utf-8")
+            print(f"design-index: wrote {target}.")
+        return 0
+    except (Unreadable, OSError, UnicodeError, yaml.YAMLError) as error:
+        print(f"design-index: {error}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

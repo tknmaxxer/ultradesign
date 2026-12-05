@@ -19,6 +19,7 @@ async function check(app) {
       || config.systemEntries.some((entry) => typeof entry !== 'string' || !entry.trim())
       || ['motionEntries', 'sceneEntries'].some((key) => config[key] !== undefined
         && (!Array.isArray(config[key]) || config[key].some((entry) => typeof entry !== 'string' || !entry.trim())))
+      || (config.storySources !== undefined && (typeof config.storySources !== 'string' || !config.storySources.trim()))
       || !Array.isArray(config.fontFaces)
       || config.fontFaces.some((font) => typeof font !== 'string' || !font.trim())) {
     throw new Error('zd-guard.config.json requires tokens, sources, systemEntries and fontFaces; see guard/README.md.');
@@ -54,20 +55,30 @@ async function check(app) {
   }
 
   const sourceFiles = [];
-  async function collect(directory) {
+  async function collect(directory, stories = false) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const path = join(directory, entry.name);
       if (entry.isSymbolicLink()) throw new Error(`Source symlinks are not supported: ${path}`);
       if (entry.isDirectory()) {
         if (entry.name === 'node_modules' || entry.name === '.git') continue;
-        await collect(path);
+        await collect(path, stories);
       } else if (entry.isFile()) {
+        // Storybook MDX docs are checked by the Storybook tests; every other story file is product code here.
+        if (stories && extname(path) === '.mdx') continue;
         if (unsupported.has(extname(path))) throw new Error(`Uncovered source type: ${path}`);
         sourceFiles.push(path);
       }
     }
   }
   await collect(sourceRoot);
+  // Stories are the owner's review surface, so they follow the same value rules as the product.
+  if (config.storySources !== undefined) {
+    const storyRoot = await localPath(config.storySources);
+    if (!(await stat(storyRoot)).isDirectory() || inside(sourceRoot, storyRoot)) {
+      throw new Error('storySources must name a directory outside sources.');
+    }
+    await collect(storyRoot, true);
+  }
   const scriptFiles = sourceFiles.filter((file) => scripts.has(extname(file)));
   if (!scriptFiles.length) throw new Error('No JS/TS application sources were found.');
   const cssFiles = sourceFiles.filter((file) => extname(file) === '.css' && file !== tokensFile);

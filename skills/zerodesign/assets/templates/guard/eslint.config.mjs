@@ -52,6 +52,9 @@ export function createEslintConfig({ systemEntries, motionEntries = [], sceneEnt
         if (typeof text === 'string' && /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?)\s*\(/i.test(text)) {
           report(node, 'Use generated tokens instead of literal colors in JS/TS.');
         }
+        if (typeof text === 'string' && /--color-palette-/.test(text)) {
+          report(node, 'Use a colour role, not the palette; add a role to DESIGN.md.');
+        }
       };
 
       return {
@@ -140,7 +143,7 @@ export function createEslintConfig({ systemEntries, motionEntries = [], sceneEnt
           const text = typeof value?.value === 'string' ? value.value.trim() : undefined;
           if (text && (paintKeywords.has(text) || /^url\(#[\w-]+\)$/.test(text))) return;
           const token = text?.match(/^var\(\s*(--color-[\w-]+)\s*\)$/)?.[1];
-          if (token && tokenNames.has(token)) return;
+          if (token && tokenNames.has(token) && !token.startsWith('--color-palette-')) return;
           report(node, 'Use a generated color token or currentColor for JSX paint.');
         },
         JSXSpreadAttribute(node) {
