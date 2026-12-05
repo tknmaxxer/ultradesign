@@ -12,16 +12,19 @@ The owner cannot say what he likes; he can point at it. This stage turns pointin
 
    ```sh
    scripts/taste-board --items <run>/taste/r1-items.json --out <run>/taste/r1 \
-     --shuffle <seed> --number --title "R1" --question "<the board question>"
+     --shuffle <seed> --number --ratings --title "R1" --question "<the board question>"
    ```
 
-2. **Same frame for all:** `taste-board` captures the first viewport at 1440 and 390 after fonts and animations settle, shuffles, and shows numbers only; `key.json` keeps the mapping. The owner reacts to the page, not the brand. Open the board yourself before showing it.
+2. **Same frame for all:** `taste-board` captures the first viewport at 1440 and 390 after fonts and animations settle, shuffles, and shows numbers only; `key.json` keeps the mapping. The shared canvas supports panning, zooming, fit, numeric card navigation, moving cards and adding local notes without altering the scores. The owner reacts to the page, not the brand. Open the board yourself before showing it.
 3. **Run the [craft checklist](../references/craft.md) on the board itself**: drop captures that are broken, cookie-walled or mid-animation.
-4. **Board.** Register all the numbered captures on the first `zerodesign_checkpoint action:"board"` together; this board accepts up to 20 options. Recommend the one you expect him to like most (say why in one line). Question, in the owner's language: "마음에 드는 것 번호 3개, 싫은 것 번호 3개만 적어 주세요. 이유는 안 쓰셔도 됩니다." Resolve as `picked` with the liked IDs in `picks` and the disliked IDs and any words in the extraction.
+4. **Board.** Use a fresh output directory. Ask the owner to rate any number of cards and submit; no explanation or minimum number of positive scores is required. Recommend one in the message, with one line on why.
+   - **OMP:** Register the numbered captures together with `zerodesign_checkpoint action:"board"` and `board.ratingDirectory` set to the absolute output directory. Share the returned `ratingUrl`, not `index.html`. The owner opens it in a browser on the same computer. `/zd resume` reopens a pending rating board after a restart. Submission closes that board and records scores in the current workflow; it never approves the taste gate.
+   - **Other hosts:** Run `node <skill-dir>/scripts/taste-board-serve.mjs <absolute-output-directory>` as a local background service. Share the printed URL and wait for the owner to submit. On the next turn, read that directory's `ratings.json`; its `boardId` must match `key.json`'s `ratingId`. Do not infer a submission from a missing file. No native chat message is sent.
+   - **Record:** Cite `ratings.json` in `decisions.md` and `taste.md`. Ratings `4–5` suggest directions to explore, `1–2` mark what to avoid, and `3` is neutral. Unrated cards have no score. Ratings are evidence about a whole screen, not proof of a particular design rule.
 
 ## 2 · Read the picks
 
-Compare what the liked set shares and the disliked set lacks. Work through the axes in [craft.md](../references/craft.md#axes): type (family class, size contrast, weight, tracking), layout (alignment, grid, whitespace, density), image role (photo, product UI, illustration, typographic, none), colour (temperature, accent use, contrast), detail (rules, borders, radius, texture), motion (amount, register). Write a deconstruction card ([template](../assets/templates/deconstruction-card.md)) for the top three liked. Each axis gets a **hypothesis**: "he prefers X over Y", with the captures that suggest it. If the current site was in the pool, where it landed tells you what he feels is wrong with it.
+Compare the high and low ratings that actually exist. Work through the axes in [craft.md](../references/craft.md#axes): type, layout, image role, colour, detail, and motion. Write a [deconstruction card](../assets/templates/deconstruction-card.md) for up to three highly rated references; if none is rated highly, do not name a winner. Each inferred preference is a **hypothesis** until contrast pairs on our own content test it.
 
 ## 3 · Contrast pairs on our own content
 

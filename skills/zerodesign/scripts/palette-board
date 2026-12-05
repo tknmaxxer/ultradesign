@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.10"
-# dependencies = []
+# dependencies = ["fonttools[woff]==4.66.0"]
 # ///
 """Build an offline, numbered palette board from observed JSON; never scrape.
 
@@ -23,6 +23,7 @@ from pathlib import Path
 import re
 import sys
 from urllib.parse import quote, urlsplit
+from board_canvas import card, render_board
 
 
 def color(value):
@@ -82,7 +83,14 @@ def normalize(document, record_link):
 
 
 def render(palettes, input_name):
-    cards = []
+    intro = (
+        f'<h1>Observed palette board</h1><p class="summary">{len(palettes)} distinct palettes from '
+        f'<code>{escape(input_name)}</code>. Refer to a number and stable ID when choosing.</p>'
+        '<p>Swatches are observed values, not a contrast-approved semantic system. Repeated ordered palettes '
+        'are merged with all provenance; reordered palettes remain separate. No network requests were made.</p>'
+    )
+    cards = [card("intro", "Palette board", intro, kind="intro")]
+    options = [("intro", "Palette board")]
     for palette in palettes:
         swatches = "".join(
             f'<li><div class="swatch" style="background-color:{value}" aria-hidden="true"></div><code>{value}</code></li>'
@@ -97,34 +105,16 @@ def render(palettes, input_name):
                 f'<li><a href="{escape(link, quote=True)}" rel="noreferrer">{escape(src["label"])}</a>{note}{observed}'
                 f' <a href="{escape(src["record"], quote=True)}" aria-label="Original input record {src["inputIndex"] + 1}">Input {src["inputIndex"] + 1}</a></li>'
             )
-        cards.append(
-            f'<article id="{palette["id"]}" data-palette-id="{palette["id"]}" aria-labelledby="{palette["id"]}-heading">'
-            f'<h2 id="{palette["id"]}-heading"><a href="#{palette["id"]}">#{palette["number"]}</a></h2>'
-            f'<ul class="swatches">{swatches}</ul><ul class="sources">{"".join(sources)}</ul>'
-            f'<p class="id"><code>{palette["id"]}</code></p></article>'
-        )
+        label = f'#{palette["number"]}'
+        body = (f'<ul class="swatches">{swatches}</ul><ul class="sources">{"".join(sources)}</ul>'
+                f'<p class="id"><code>{palette["id"]}</code></p>')
+        cards.append(card(palette["id"], label, body, attributes=f' data-palette-id="{palette["id"]}"'))
+        options.append((palette["id"], label))
     manifest = json.dumps({"schemaVersion": 1, "input": input_name, "palettes": palettes}, ensure_ascii=False, indent=2)
     # An application/json script is data, never executable; escape its HTML boundary.
     manifest = manifest.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
-    return f"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Observed palette board</title><style>
-*{{box-sizing:border-box}}body{{margin:0;background:white;color:#171717;font:1rem/1.5 system-ui,sans-serif}}
-main{{max-width:100rem;margin:auto;padding:clamp(1rem,3vw,3rem)}}h1{{margin:0;font-size:2rem}}header p{{max-width:75ch}}
-a{{color:inherit;text-underline-offset:.2em}}a:focus-visible{{outline:3px solid currentColor;outline-offset:4px}}
-.board{{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,20rem),1fr));gap:1.5rem}}
-article{{border:1px solid #b7b7b7;padding:1rem;min-width:0}}h2{{margin:0 0 .75rem;font-size:1.25rem}}
-ul{{list-style:none;padding:0;margin:0}}.swatches{{display:flex}}.swatches li{{flex:1;min-width:0;text-align:center}}
-.swatch{{height:5rem;border:1px solid #999}}code{{font-size:.75rem;overflow-wrap:anywhere}}
-.sources{{margin-top:1rem;font-size:.875rem}}.sources li+li{{margin-top:.5rem}}time{{display:block}}
-.id{{margin-bottom:0;color:#4c4c4c}}@media(max-width:480px){{.swatches{{flex-wrap:wrap}}.swatches li{{flex:1 0 25%}}}}
-</style></head><body><main><header><h1>Observed palette board</h1>
-<p>{len(palettes)} distinct palettes from <code>{escape(input_name)}</code>. Refer to a number and stable ID when choosing.
-Swatches are observed values, not a contrast-approved semantic system. Repeated ordered palettes are merged with all provenance;
-reordered palettes remain separate. No network requests were made.</p></header>
-<div class="board">{"".join(cards)}</div>
-<script type="application/json" id="palette-manifest">{manifest}</script></main></body></html>
-"""
+    return render_board("Observed palette board", "Palette", "".join(cards), options, layout="palette",
+                        extra=f'<script type="application/json" id="palette-manifest">{manifest}</script>')
 
 
 def main():

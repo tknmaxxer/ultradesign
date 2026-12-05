@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="$lang" dir="$direction">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="$policy">
+  <title>$title | ZeroDesign</title>
+  <!-- Bundled font notices:
+$font_license
+  -->
+  <style>
+    $font_faces
+    :root { --type-noto: $font_stack; }
+    $css
+  </style>
+</head>
+<body data-board="$board_key" data-i18n="$i18n" data-rated="$rated">
+  $form_open
+  <main class="viewport" id="viewport" aria-label="$canvas_label" tabindex="0">
+    <div class="world" id="world" data-layout="$layout">
+      $content
+    </div>
+  </main>
+  <header class="toolbar">
+    <div class="toolbar-group"><span class="brand" dir="ltr"><img class="brand-mark" src="$brand_mark" width="295" height="178" alt="">ZeroDesign</span><span class="divider"></span><span class="stage">$stage</span></div>
+    <div class="toolbar-group"><button class="add-card" type="button" id="add-card"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg>$add_card</button></div>
+  </header>
+  $actions
+  $form_close
+  <div class="storage-status" role="status" hidden></div>
+  <div class="hint">$hint</div>
+  <nav class="dock" aria-label="$nav_label">
+    <button type="button" class="overview" data-fit>$overview</button><span class="divider"></span>
+    <select id="jump" aria-label="$jump_label"><option value="">$jump_text</option>$options</select>
+  </nav>
+  <div class="zoom-panel" role="group" aria-label="$zoom_label">
+    <button type="button" data-zoom="out" aria-label="$zoom_out"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg></button>
+    <output id="zoom" aria-live="off">100%</output>
+    <button type="button" data-zoom="in" aria-label="$zoom_in"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14"/></svg></button>
+  </div>
+  <dialog id="picture" aria-labelledby="picture-title"><div class="dialog-head"><strong id="picture-title"></strong><button type="button">$close</button></div><img alt=""></dialog>
+  <dialog class="editor" id="note-editor" aria-labelledby="editor-title">
+    <form>
+      <h2 id="editor-title">$add_card</h2>
+      <label>$note_title<input name="title" required maxlength="80" autocomplete="off"></label>
+      <label>$note_body<textarea name="body" required maxlength="4000"></textarea></label>
+      <div class="editor-actions"><button type="button" id="cancel-note">$cancel</button><button type="submit">$save</button></div>
+    </form>
+  </dialog>
+  $extra
+  <script>$script</script>
+  $rating_script
+</body>
+</html>

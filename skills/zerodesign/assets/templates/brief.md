@@ -1,6 +1,6 @@
 # Brief
 
-Write in the owner's language. Label every line: **fact** (the owner said it or a tool found it, with the source), **inference** (you read it from a fact), **hypothesis** (assumed, for the owner to correct at the gate). Leave an unknown empty and mark it open; never invent it. One page.
+Use the project name as the single `#` title. Replace this paragraph with one sentence on what the visitor must do. Write in the owner's language. Label every claim as **fact** (with source), **inference**, **hypothesis**, or **open** (unknown). Each `##` section becomes a panel; omit unused sections rather than showing empty prompts. If a reference or current-screen image helps the decision, put it in its own section as a standalone Markdown image (PNG, JPEG, or WebP inside this brief's directory). Its optional Markdown title is the caption.
 
 ## Scope
 

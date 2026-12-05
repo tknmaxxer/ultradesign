@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,6 +14,12 @@ const work = join(temporary, "project");
 const agentDir = join(temporary, "agent");
 const sessionDir = join(temporary, "sessions");
 const hookLog = join(temporary, "before-payload.jsonl");
+const ratingDirectory = join(temporary, "rating-board");
+const boardOptions = Array.from({ length: 20 }, (_, index) => ({ id: String(index + 1), label: `Reference ${index + 1}` }));
+await mkdir(ratingDirectory);
+await writeFile(join(ratingDirectory, "key.json"), JSON.stringify({
+  ratingId: randomUUID(), items: boardOptions.map(({ id }) => ({ label: id, shots: {} })),
+}));
 await mkdir(work, { recursive: true });
 await mkdir(agentDir, { recursive: true });
 await mkdir(copied, { recursive: true });
@@ -43,6 +50,7 @@ let parallelSent = false;
 let childrenInFlight = 0;
 let maximumParallelChildren = 0;
 let wireError;
+let ratingUrl;
 const naturalRequest = "Zerodesign으로 이 포트폴리오 사이트를 처음부터 다시 디자인해 주세요.";
 const owned = /<omp-zerodesign-policy>[\s\S]*?<\/omp-zerodesign-policy>/g;
 const messageText = ({ content }) => typeof content === "string" ? content : content.map(block => block.text ?? "").join("\n");
@@ -80,9 +88,11 @@ const server = Bun.serve({
       const decisions = policyStage ? between(system, "Owner approvals", ". Owner revisions:") : opened?.decisions ?? [];
       const feedback = policyStage ? between(system, "Owner revisions", ". Interview answers:") : opened?.feedback ?? [];
       const picks = policyStage ? between(system, "Owner picks", ".\nReview evidence:") : opened?.picks ?? [];
+      const ratings = policyStage ? between(system, "Owner board ratings", ". A submitted rating board") : [];
       const rounds = policyStage ? between(system, "Review evidence", ". Real-user validation") : opened?.qaRounds ?? [];
+      if (pending?.board?.ratingId && last?.role === "tool") ratingUrl ??= JSON.parse(messageText(last)).ratingUrl;
       const rejected = last?.role === "tool" && /Error|requires|needs|pending/.test(JSON.stringify(last.content));
-      received.push({ scenario, child, policyStage, stage, mode, depth, pending, decisions, feedback, picks, payload });
+      received.push({ scenario, child, policyStage, stage, mode, depth, pending, decisions, feedback, picks, ratings, payload });
       let call;
       let text = `Observed ${scenario}, ${stage ?? "inactive"}.`;
       const replies = pending?.exchanges.at(-1).replies ?? [];
@@ -117,13 +127,13 @@ const server = Bun.serve({
           call = scenario === "inferred-review" ? tool({ action: "scope", mode: "review" })
             : scenario === "full" ? tool({ action: "scope", depth: "full" })
             : tool({ action: "scope", depth: "short" });
-        } else if (scenario === "full" && stage === "taste" && picks.length < 2) {
-          const options = picks.length === 0
-            ? Array.from({ length: 20 }, (_, index) => ({ id: String(index + 1), label: `Reference ${index + 1}` }))
-            : [{ id: "1", label: "Dense" }, { id: "2", label: "Airy" }];
+        } else if (scenario === "full" && stage === "taste" && !picks.length) {
+          const first = !ratings.length;
+          const options = first ? boardOptions : [{ id: "1", label: "Dense" }, { id: "2", label: "Airy" }];
           call = tool({ action: "board", board: {
             artifact: ["https://share.example/board.html"], options,
             recommended: "2", question: "Which rendered option do you pick?",
+            ...(first ? { ratingDirectory } : {}),
           } });
         } else if (stage === "polish" && !rounds.length && scenario === "owner" && !parallelSent) {
           parallelSent = true;
@@ -316,19 +326,40 @@ try {
   assert.equal(main().at(-1).pending?.gate?.id, "brief", "A chat request should reach the brief gate without /zd");
   await goAhead(1);
   assert.equal(main().at(-1).pending?.board?.options.length, 20);
+  assert.match(ratingUrl, /^http:\/\/127\.0\.0\.1:/);
+  const originalRatingUrl = ratingUrl;
   await client.close();
   client = startClient(sessionFile);
-  const beforeBoardResume = received.length;
+  const beforeRatingResume = received.length;
   await client.prompt("/zd resume", false);
-  assert.equal(received.length, beforeBoardResume, "An open board should resume without asking the model");
-  await client.prompt("20");
-  assert.deepEqual(main().at(-1).picks[0].picks, ["20"]);
-  assert.equal(main().at(-1).picks[0].quote, "20");
-  assert.equal(main().at(-1).picks[0].by, "owner-reply");
+  assert.equal(received.length, beforeRatingResume, "A pending rating board reopens without asking the model");
+  const { messages } = await client.rpc("get_messages");
+  ratingUrl = messages.findLast(message => message.customType === "zerodesign:pending")?.details?.ratingUrl;
+  assert.match(ratingUrl, /^http:\/\/127\.0\.0\.1:/);
+  assert.notEqual(ratingUrl, originalRatingUrl);
+  const submit = (body, origin = new URL(ratingUrl).origin) => fetch(new URL("ratings", ratingUrl), {
+    method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  assert.equal((await submit({ 20: 1 }, "https://other.example")).status, 403);
+  assert.equal((await submit({ 20: 6 })).status, 400);
+  assert.equal((await submit({ 21: 1 })).status, 400);
+  const ratingResponse = await submit({ 20: 1, 1: 1 });
+  assert.equal(ratingResponse.status, 200);
+  const receipt = await ratingResponse.json();
+  assert.deepEqual(receipt.ratings, { 1: 1, 20: 1 });
+  assert.deepEqual(await (await submit({ 1: 1, 20: 1 })).json(), receipt);
+  assert.equal((await submit({ 20: 2 })).status, 409);
+  assert.deepEqual(JSON.parse(await readFile(join(ratingDirectory, "ratings.json"), "utf8")), receipt);
+  await client.close();
+  client = startClient(sessionFile);
+  await client.prompt("/zd resume");
+  assert.equal(main().at(-1).stage, "taste", "A rating submission does not approve taste");
+  assert.equal(main().at(-1).ratings.length, 1, "Retry must not duplicate the restored receipt");
+  assert.deepEqual(main().at(-1).ratings[0].ratings, { 1: 1, 20: 1 });
   assert.equal(main().at(-1).pending.kind, "board");
   await client.prompt("/zd pick 1 2");
-  assert.deepEqual(main().at(-1).picks[1].picks, ["1", "2"]);
-  assert.equal(main().at(-1).picks[1].by, "owner-command");
+  assert.deepEqual(main().at(-1).picks[0].picks, ["1", "2"]);
+  assert.equal(main().at(-1).picks[0].by, "owner-command");
   await goAhead(5);
   assert.deepEqual(visited("full"),
     [undefined, "brief", "taste", "direction", "system", "page", "polish", "done"]);
@@ -365,10 +396,10 @@ try {
   assert(states.some(state => state.realUser[0]?.note.startsWith("Two clinic directors")));
   assert(states.some(state => state.checkpoints.length === 3 && state.stage === "done" && state.depth === "short"));
   assert(states.some(state => state.depth === "full" && state.checkpoints.length === 6 && state.stage === "done"));
-  assert(states.some(state => state.brief === naturalRequest && state.picks[0]?.picks.includes("20")),
-    "The original chat brief and its large-board pick should persist in the resumed run");
+  assert(states.some(state => state.brief === naturalRequest && state.ratings?.[0].ratings["20"] === 1),
+    "The original chat brief and its large-board ratings should persist in the resumed run");
   assert.equal(states.at(-1).active, false);
-  console.log(`OMP installed-host checks passed: chat start, 20-option board across restart, aliases, owner replies, gate approval, follow-up, revise, read-only modes, model routes, native parallel task, and payload refresh. Evidence: ${temporary}`);
+  console.log(`OMP installed-host checks passed: chat start, 20-option rating board across restart, aliases, owner replies, gate approval, follow-up, revise, read-only modes, model routes, native parallel task, and payload refresh. Evidence: ${temporary}`);
 } finally {
   if (client) await client.close();
   server.stop(true);

@@ -4,9 +4,9 @@ What the owner's picks proved. Every rule cites the board and the pick behind it
 
 ## Boards
 
-| Board | Shown | Owner's reply (verbatim) | Picked | Rejected |
+| Board | Shown | Owner evidence | Liked / picked | Disliked / rejected |
 | --- | --- | --- | --- | --- |
-| R1 references | 16 sites, first viewport 1440/390 | | | |
+| R1 references | 16 sites, first viewport 1440/390 | `ratings.json` | | |
 | P1 contrast pairs | 1a/1b type class, 2a/2b alignment, … | | | |
 
 ## Rules

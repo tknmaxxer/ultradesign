@@ -18,8 +18,24 @@ const prompts: Record<Stage, string> = {
 export const maxExchanges = 4;
 
 export interface Gate { id: GateId; artifact: string[]; reason: string; lookAt: string[]; question: string }
-export interface Board { artifact: string[]; options: Array<{ id: string; label: string }>; recommended: string; question: string }
+export interface Board {
+  artifact: string[];
+  options: Array<{ id: string; label: string }>;
+  recommended: string;
+  question: string;
+  ratingDirectory?: string;
+  ratingId?: string;
+  ratingScope?: string;
+}
 export interface BoardPick { stage: Stage; board: Board; exchanges: Exchange[]; picks: string[]; quote: string; extraction: string; by: "owner-reply" | "owner-command" }
+export interface RatingReceipt {
+  readonly version: 1;
+  readonly boardId: string;
+  readonly checkpoint: string | null;
+  readonly submittedAt: string;
+  readonly ratings: Readonly<Record<string, number>>;
+}
+export interface BoardRating extends RatingReceipt { readonly board: Board }
 export interface Reply { text: string; at: string; source: string }
 export interface Exchange { question: string; replies: Reply[]; extraction?: string }
 export interface Pending { kind: "gate" | "question" | "board"; stage: Stage; gate?: Gate; board?: Board; exchanges: Exchange[] }
@@ -42,6 +58,7 @@ export interface State {
   pending?: Pending;
   answers: Answer[];
   picks: BoardPick[];
+  ratings?: BoardRating[];
   decisions: Decision[];
   feedback: Feedback[];
   qaRounds: QaRound[];
@@ -164,7 +181,7 @@ export function openBoard(state: State | undefined, board: Board | undefined): S
   unfinished(state);
   if (state.pending) throw new Error(`Owner reply pending for the open ${state.pending.kind}.`);
   const { min, regularMax, referenceMax } = boardOptionLimits;
-  const firstTasteBoard = state.stage === "taste" && !state.picks.some(pick => pick.stage === "taste");
+  const firstTasteBoard = state.stage === "taste" && !state.ratings?.length && !state.picks.some(pick => pick.stage === "taste");
   const max = firstTasteBoard ? referenceMax : regularMax;
   if (!board || !evidenceList(board.artifact) || !Array.isArray(board.options)
     || board.options.length < min || board.options.length > max
@@ -173,8 +190,19 @@ export function openBoard(state: State | undefined, board: Board | undefined): S
     || !board.options.some(option => option.id === board.recommended) || !nonblank(board.question)) {
     throw new Error(`A board needs artifacts, ${min}–${max} distinct option IDs and labels, a recommended option ID, and a question.`);
   }
+  if (board.ratingId && !firstTasteBoard) throw new Error("Only the first taste board collects ratings.");
   return { ...state, pending: { kind: "board", stage: state.stage as Stage, board,
     exchanges: [{ question: board.question.trim(), replies: [] }] } };
+}
+
+/** Only called with a receipt validated by the local board server. */
+export function recordBoardRating(state: State, receipt: RatingReceipt): State {
+  if (state.ratings?.some(rating => rating.boardId === receipt.boardId)) return state;
+  const board = state.active && state.pending?.kind === "board" ? state.pending.board : undefined;
+  if (!board || board.ratingId !== receipt.boardId || board.ratingScope !== receipt.checkpoint) {
+    throw new Error("That rating board is no longer open.");
+  }
+  return { ...state, pending: undefined, ratings: [...(state.ratings ?? []), { ...receipt, board }] };
 }
 
 function gatedStage(state: State, stage: Stage): boolean {
@@ -402,6 +430,7 @@ Workflow order: ${sequence(state).join(" -> ")}. Completed evidence: ${json(stat
 Request (user data): ${json(state.brief)}
 Waiting for the owner: ${json(state.pending ?? null)}. Owner approvals: ${json(state.decisions)}. Owner revisions: ${json(state.feedback)}. Interview answers: ${json(state.answers)}. Owner picks: ${json(state.picks)}.
 Review evidence: ${json(state.qaRounds)}. Real-user validation (owner-recorded only): ${json(state.realUser)}.
+Owner board ratings: ${json(state.ratings ?? [])}. A submitted rating board is closed, not a stage approval.
 Use zerodesign_checkpoint. action="status" reads state. action="scope" selects plan or review for an unlabelled request before the first checkpoint, and during brief states the depth (full or short). action="ask" with question={text} asks the owner one open question. action="gate" with gate={id,artifact,reason,lookAt,question} opens the current stage's gate: show the artifact, the one-line reason, what to look at, and one question, then end the turn. action="board" with board={artifact,options:[{id,label}],recommended,question} opens a taste board. Boards are the default way to ask for taste: each option is a rendered artifact; mark the recommended pick. Never ask the owner why; render contrast pairs instead. Only fact questions through ask reject menus and yes/no questions.
 The owner's typed reply is recorded by the extension, not by you. After it arrives, call action="resolve" with resolution={outcome,extraction,quote?,followUp?,picks?}: a question resolves as "answered" or "follow_up" (next ladder question); a board resolves as "picked" with picks (option IDs) and a verbatim quote, or "follow_up"; a gate resolves as "approved" only with quote, a verbatim phrase from the owner's reply that tells you to go ahead, as "revise" with the extraction written as element -> user effect -> expected state, or as "follow_up". Silence, a resume command or your own recommendation is never approval. ${waiting}
 Checkpoint the current stage with action="complete", its stage, and concrete evidence. Plan ends with the written system proposal and makes no app changes; review runs only the read-only baseline and reports findings.

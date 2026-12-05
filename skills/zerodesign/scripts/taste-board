@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.10"
-# dependencies = ["playwright==1.65.1"]
+# dependencies = ["playwright==1.65.1", "fonttools[woff]==4.66.0"]
 # ///
 """Capture pages in the same frame and build a numbered, unlabelled pick board.
 
@@ -21,6 +21,8 @@ import random
 import sys
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import uuid4
+from board_canvas import card, render_board, screen
 
 SETTLE = """async (limit) => {
   await document.fonts.ready;
@@ -55,6 +57,7 @@ def parse_args(argv):
     p.add_argument("--widths", default="1440,390")
     p.add_argument("--shuffle", type=int, metavar="SEED", help="shuffle order with this seed (reference boards)")
     p.add_argument("--number", action="store_true", help="replace IDs with 1..N in board order (key.json keeps the mapping)")
+    p.add_argument("--ratings", action="store_true", help="enable 1–5 ratings and local submission on a numbered reference board")
     p.add_argument("--full-page", action="store_true", help="capture the whole page instead of the first viewport (direction boards)")
     p.add_argument("--timeout", type=float, default=20000, help="per-page load bound in ms")
     p.add_argument("--settle", type=float, default=4000, help="max ms to wait for finite animations")
@@ -69,6 +72,8 @@ def parse_args(argv):
         items += json.loads(args.items.read_text())
     if len(items) < 2:
         p.error("a board needs at least two items")
+    if args.ratings and (not args.number or len(items) > 20 or (args.out / "ratings.json").exists()):
+        p.error("--ratings needs --number, 2–20 items and an output folder without a saved submission")
     for item in items:
         if urlsplit(item["url"]).scheme not in {"http", "https", "file"}:
             p.error(f"{item['id']}: URL must be http, https or file")
@@ -109,30 +114,35 @@ def capture(browser, item, width, out, args):
         ctx.close()
 
 
-def board(items, args):
-    cells = []
+def board(items, args, rating_id=None):
+    intro = f'<h1>{html.escape(args.title)}</h1>'
+    if args.question:
+        intro += f'<p class="summary">{html.escape(args.question)}</p>'
+    if args.ratings:
+        intro += ('<p class="summary">1 별로 · 2 아쉬움 · 3 무난 · 4 좋음 · 5 이 방향으로. '
+                  '건너뛴 후보는 미평가로 남습니다.</p>')
+    cells = [card("intro", "비교 안내", intro, lang="ko", kind="intro")]
+    options = [("intro", "비교 안내")]
     for item in items:
         shots = "".join(
-            f'<img src="shots/{html.escape(name)}" alt="" class="w{width}" loading="lazy">' if name
-            else f'<div class="missing w{width}">capture failed</div>'
+            screen(f"shots/{name}", f"{width}px", lang="ko", image_class=f"w{width}") if name
+            else f'<div class="missing w{width}">캡처 실패 · {width}px</div>'
             for width, name in item["shots"])
-        cells.append(f'<figure id="o-{html.escape(item["label"])}"><figcaption>{html.escape(item["label"])}</figcaption>'
-                     f'<div class="shots">{shots}</div></figure>')
-    question = f"<p class=q>{html.escape(args.question)}</p>" if args.question else ""
-    return f"""<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>{html.escape(args.title)}</title>
-<style>
-body{{margin:0;padding:32px;background:#f2f2f0;color:#111;font:15px/1.5 system-ui,sans-serif}}
-h1{{font-size:20px;margin:0 0 4px}} .q{{margin:0 0 28px;font-size:17px}}
-main{{display:grid;grid-template-columns:repeat(auto-fill,minmax(560px,1fr));gap:40px 32px}}
-figure{{margin:0}} figcaption{{font:700 28px/1 system-ui;margin:0 0 10px}}
-.shots{{display:flex;gap:12px;align-items:flex-start}}
-.shots img,.missing{{display:block;border:1px solid #0002;background:#fff}}
-.w1440{{width:calc(100% - 120px);min-width:0}} .shots img:not(.w1440),.missing:not(.w1440){{width:108px}}
-.missing{{aspect-ratio:16/10;display:grid;place-items:center;color:#a00}}
-@media (max-width:700px){{body{{padding:16px}} main{{grid-template-columns:1fr}}}}
-</style>
-<h1>{html.escape(args.title)}</h1>{question}<main>{''.join(cells)}</main></html>"""
+        label = html.escape(item["label"])
+        rating = ""
+        if args.ratings:
+            buttons = "".join(f'<label><input type="radio" name="{label}" value="{score}" '
+                              f'aria-label="{score}점"><span>{score}</span></label>' for score in range(1, 6))
+            rating = f'<fieldset><legend>후보 {label} 점수</legend><div class="scores">{buttons}</div></fieldset>'
+        key = f"o-{item['label']}"
+        shot_class = "shots shots--paired" if len(item["shots"]) == 2 else "shots"
+        cells.append(card(key, str(item["label"]), f'<div class="{shot_class}">{shots}</div>{rating}',
+                          lang="ko", kind="candidate media-card"))
+        options.append((key, str(item["label"])))
+    actions = ('<div class="rating-actions"><button type="submit" disabled>평가 제출</button>'
+               '<output id="rated-count" aria-live="polite"></output><span role="status"></span></div>') if args.ratings else ""
+    return render_board(args.title, "취향", "".join(cells), options, lang="ko", layout="taste",
+                        actions=actions, rated=args.ratings, board_key=rating_id)
 
 
 def main(argv):
@@ -159,10 +169,14 @@ def main(argv):
                 print(f"{item['label']}\t{item['url']}\t{'; '.join(item['errors']) or 'ok'}", file=sys.stderr)
         finally:
             browser.close()
-    (args.out / "index.html").write_text(board(items, args))
+    rating_id = str(uuid4()) if args.ratings else None
+    (args.out / "index.html").write_text(board(items, args, rating_id), encoding="utf-8")
     key = [{"label": i["label"], "id": i["id"], "url": i["url"], "note": i.get("note", ""),
             "shots": {str(w): n for w, n in i["shots"]}, "errors": i["errors"]} for i in items]
-    (args.out / "key.json").write_text(json.dumps({"title": args.title, "question": args.question, "items": key},
+    manifest = {"title": args.title, "question": args.question, "items": key}
+    if args.ratings:
+        manifest["ratingId"] = rating_id
+    (args.out / "key.json").write_text(json.dumps(manifest,
                                                   ensure_ascii=False, indent=2))
     print(args.out / "index.html")
     return 1 if failed else 0

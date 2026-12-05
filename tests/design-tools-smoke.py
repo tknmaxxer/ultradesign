@@ -190,7 +190,11 @@ motion:
         out = self.root / "board.html"
         self.run_cli("palette-board", "--input", path, "--out", out)
         html = out.read_text()
-        self.assertNotIn("<img", html)
+        self.assertNotIn("<img src=x", html)
+        images = re.findall(r"<img\b[^>]*>", html)
+        self.assertEqual(len(images), 2)  # shared brand mark and initially empty image dialog
+        self.assertIn('class="brand-mark" src="data:image/svg+xml;base64,', images[0])
+        self.assertEqual(images[1], '<img alt="">')
         data = json.loads(re.search(r'id="palette-manifest">(.*?)</script>', html, re.S)[1])
         self.assertEqual(len(data["palettes"]), 2)
         self.assertEqual(len(data["palettes"][0]["sources"]), 2)

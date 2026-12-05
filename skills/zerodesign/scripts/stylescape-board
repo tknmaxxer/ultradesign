@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.10"
-# dependencies = []
+# dependencies = ["fonttools[woff]==4.66.0"]
 # ///
 """Build a self-contained offline stylescape board from local direction assets.
 
@@ -25,6 +25,7 @@ from pathlib import Path
 import shutil
 from urllib.parse import urlsplit
 from visual_tools import run
+from board_canvas import card, render_board, screen
 
 
 def main():
@@ -72,15 +73,15 @@ def main():
             sketch = f'<p>Motion stage excluded: {e(motion["excluded"])}</p>'
         else:
             sketch = (f'<video controls preload="metadata" src="{asset(motion.get("video"), True)}"></video>'
-                      f'<img alt="Motion frame strip" src="{asset(motion.get("strip"))}">')
-        tiles = "".join(f'<img alt="Stylescape tile" src="{asset(tile)}">' for tile in direction["tiles"])
+                      + screen(asset(motion.get("strip")), "Motion frame strip"))
+        tiles = "".join(screen(asset(tile), f"Tile {index+1}") for index, tile in enumerate(direction["tiles"]))
         reasons = "".join(f"<li>{e(reason)}</li>" for reason in direction["reasons"])
         rules = "".join(f"<li>{e(rule)}</li>" for rule in direction["coreRules"])
-        rendered[direction["id"]] = (
-            f'<article><h2>{e(direction["name"])}</h2><h3>Reasons</h3><ul>{reasons}</ul>'
+        rendered[direction["id"]] = (direction["name"],
+            f'<h2>{e(direction["name"])}</h2><h3>Reasons</h3><ul>{reasons}</ul>'
             f'<h3>Core rules</h3><ul>{rules}</ul><div class="tiles">{tiles}</div>'
-            f'<h3>Representative screen</h3><img alt="Representative screen" src="{asset(direction.get("screen"))}">'
-            f'<h3>Motion sketch</h3>{sketch}</article>')
+            f'<h3>Representative screen</h3>{screen(asset(direction.get("screen")), "Representative screen")}'
+            f'<h3>Motion sketch</h3>{sketch}')
     if data.get("recommended") not in ids:
         raise ValueError("recommended must name one direction id")
     args.out.parent.mkdir(parents=True, exist_ok=True)
@@ -89,16 +90,16 @@ def main():
     for source, name in assets.items():
         if source != (folder / name).resolve():
             shutil.copyfile(source, folder / name)
-    others = "".join(rendered[key] for key in rendered if key != data["recommended"])
-    args.out.write_text(
-        '<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-        '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src \'self\'; media-src \'self\'; style-src \'unsafe-inline\'">'
-        '<title>Direction board</title><style>body{margin:0;background:#f5f3ef;color:#222;font:16px/1.5 system-ui}'
-        'main{max-width:1200px;margin:auto;padding:32px}article{padding:24px;background:white;margin-bottom:24px}'
-        'img,video{max-width:100%;display:block}.tiles,.explored{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}'
-        'h1{font-size:40px}@media(max-width:700px){.tiles,.explored{grid-template-columns:1fr}main{padding:16px}}</style>'
-        f'<main><h1>Recommended direction</h1>{rendered[data["recommended"]]}'
-        f'<h2>Also explored</h2><div class="explored">{others}</div></main></html>\n', encoding="utf-8")
+    order = [data["recommended"], *(key for key in rendered if key != data["recommended"])]
+    cards, options = [], []
+    for index, key in enumerate(order):
+        name, body = rendered[key]
+        card_id = f"direction-{key}"
+        caption = "Recommended direction" if index == 0 else "Also explored"
+        cards.append(card(card_id, name, body, kind="direction-card", caption=caption))
+        options.append((card_id, name))
+    content = f'<div class="column">{cards[0]}</div><div class="column">{"".join(cards[1:])}</div>'
+    args.out.write_text(render_board("Direction board", "Direction", content, options, layout="direction"), encoding="utf-8")
     manifest = {"recommended": data["recommended"], "directions": list(rendered),
                 "assets": [{"source": str(source), "file": f"board-assets/{name}"} for source, name in assets.items()]}
     (args.out.parent / "stylescape.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

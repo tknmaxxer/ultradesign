@@ -19,6 +19,7 @@ for (const host of hosts) {
   test(`${host}: deterministic surfaces, canonical workflow, and native arguments`, async () => {
     const files = await adapterFiles(host);
     assert.deepEqual(normalized(files), normalized(await adapterFiles(host)));
+    assert.ok([...files.keys()].every(name => !name.includes('/__pycache__/')));
     const internal = ['gemini', 'opencode'].includes(host);
     const name = internal ? 'zerodesign-workflow' : 'zerodesign';
     assert.equal(files.get(`skills/${name}/SKILL.md`).toString(), internal
@@ -30,9 +31,16 @@ for (const host of hosts) {
       'scripts/reference-board', 'scripts/palette-board', 'scripts/design-tokens', 'scripts/design-lint',
       'scripts/a2ui-validate', 'scripts/hierarchy-check', 'scripts/screen-map',
       'scripts/stylescape-board', 'scripts/animatic', 'scripts/text-only-lint', 'scripts/originality-check',
-      'scripts/scene-qa', 'scripts/visual_tools.py',
+      'scripts/scene-qa', 'scripts/visual_tools.py', 'scripts/taste-board-serve.mjs', 'scripts/taste-board-ratings.js',
       'assets/a2ui/v1_0/agent_to_renderer.json', 'assets/templates/guard/check.mjs',
-      'assets/templates/brief.md', 'assets/templates/taste.md', 'assets/templates/decisions.md',
+      'scripts/brief-board.py', 'scripts/board_canvas.py', 'assets/templates/board.html',
+      'assets/templates/board-canvas.css', 'assets/templates/board-canvas.js', 'assets/templates/brief.md',
+      'assets/brand/mark.svg',
+      'assets/fonts/OFL.txt', 'assets/fonts/noto-sans.woff2', 'assets/fonts/noto-sanskr.woff2',
+      'assets/fonts/noto-sansarabic.woff2', 'assets/fonts/noto-sansdevanagari.woff2',
+      'assets/fonts/noto-sansthai.woff2', 'assets/fonts/noto-sanshebrew.woff2',
+      'assets/fonts/noto-sansjp.woff2', 'assets/fonts/noto-sanssc.woff2', 'assets/fonts/noto-sanstc.woff2',
+      'assets/templates/taste.md', 'assets/templates/decisions.md',
       'assets/templates/deconstruction-card.md', 'assets/templates/assets.json', 'assets/templates/storybook/README.md',
     ]) assert.ok(files.has(`skills/${name}/${relative}`), `${host} bundle missing ${relative}`);
     const adapters = [...files.keys()].filter((file) => !file.startsWith(`skills/${name}/`) && !file.startsWith('adapters/omp/'));

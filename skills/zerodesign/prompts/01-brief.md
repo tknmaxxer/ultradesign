@@ -16,7 +16,7 @@ Output: `brief.md` ([template](../assets/templates/brief.md)), the depth, the ga
    - fixed brand constraints (name, fonts, colours, slogan, things not to show) with their source;
    - for a redesign, what the current site already does right, so the redesign keeps it.
 4. **State the depth** with `scope`: `full` unless an approved design repo exists and the work is a page or screen on it. Do not ask.
-5. **Gate `brief`.** Render `brief.md` as one readable page on the share.
+5. **Gate `brief`.** Run `uv run --script <skill-dir>/scripts/brief-board.py <run>/brief.md --lang <language-tag>` (e.g. `ko`, `en`, `ja`, `zh-Hant`). Share the generated `brief.html`; edit `brief.md` and regenerate on revisions. The common canvas owns layout, card movement, zoom, notes, font selection and embedded local screenshots; do not write per-run HTML or CSS. Notes on the canvas are local to the browser, not edits to `brief.md` or approval of this gate.
    - Reason: one line on how the brief follows from the material and answers.
    - Look at: the visitor and their one task; the genre line; the marked hypotheses; what is missing.
    - Question: "틀렸거나 빠진 줄이 있으면 그 줄만 고쳐 주세요. 없으면 진행이라고 해 주세요." (in the owner's language).

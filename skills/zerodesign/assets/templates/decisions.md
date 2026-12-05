@@ -4,9 +4,9 @@ Private run record. Keep the owner's words verbatim in his language. Label what 
 
 ## Asks
 
-One row per fact question and per board. A board row lists what was shown and the pick; the extraction is the rule the pick supports.
+One row per fact question and per board. A board row lists what was shown and the owner's evidence: a verbatim reply or a link to `ratings.json`. The extraction says what the evidence supports; whole-screen ratings do not prove an individual rule.
 
-| # | Stage | Kind (`question` / `board`) | Shown or asked | Reply (verbatim) | Picked | Extraction |
+| # | Stage | Kind (`question` / `board`) | Shown or asked | Reply or rating receipt | Picked or rated | Extraction |
 | --- | --- | --- | --- | --- | --- | --- |
 | | | | | | | |
 

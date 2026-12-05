@@ -10,6 +10,8 @@ const json = (value) => `${JSON.stringify(value, null, 2)}\n`;
 async function tree(directory, prefix = '') {
   const files = new Map();
   for (const entry of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)) {
+    // Python renderers share modules; runtime bytecode is not a distributable source asset.
+    if (entry.isDirectory() && entry.name === '__pycache__') continue;
     const name = path.posix.join(prefix, entry.name);
     if (entry.isDirectory()) {
       for (const pair of await tree(path.join(directory, entry.name), name)) files.set(...pair);

@@ -34,7 +34,7 @@ Depth is stated by the skill during brief, not asked. **Full** for a brand, comp
 
 Read [asking the owner](references/asking.md) before the first question. In short:
 
-- **Boards for taste.** Every taste decision is a numbered board of rendered options, each a screenshot, a rendered page or a recording, never a text description. Follow the [size and framing rules](references/asking.md#boards). Mark one as recommended and say why in one line. The owner answers with numbers or words.
+- **Boards for taste.** Every taste decision shows numbered renders, never text-only descriptions. The first reference board collects 1–5 ratings; later boards keep choices and words. Follow the [size and framing rules](references/asking.md#boards). Mark one as recommended and say why in one line.
 - **Contrast pairs for "별로".** A dislike with no reason is a complete answer. Find the cause by rendering pairs that differ in one thing (type, size contrast, density, alignment, image role, colour temperature, motion), each on our real content. Two to four pairs usually isolate it.
 - **Open questions for facts only.** Who visits, what they must do, what is true about the business. One at a time.
 - **Gates show the work.** The artifact, one line on why it fits the brief, up to five things to look at, one question. Any words that say go ahead approve it.
@@ -59,17 +59,19 @@ Use `zerodesign_checkpoint` when the OMP extension is available. "Redesign my po
 - `start` opens a run from the owner's current chat request before the first stage action. Call it when the owner asks to use Zerodesign on a design task and no unfinished run exists. It uses the same workflow as `/zd`. If a run is already open, continue from its recorded stage and pending item; do not start over.
 - `status` reads state. `scope` sets `mode` before the first checkpoint and `depth` during brief.
 - `ask` puts one fact question; nothing else may be pending. Closed and menu-shaped questions are rejected here.
-- `board` opens one pick: `{ artifact, options: [{id, label}], recommended, question }`. Then end the turn.
+- `board` opens one decision: `{ artifact, options: [{id, label}], recommended, question }`. For the first reference board, also send `ratingDirectory` as described in [Taste](prompts/02-taste.md) and share the returned `ratingUrl`. Then end the turn.
 - `gate` opens the current stage's gate: `{ id, artifact, reason, lookAt, question }`. Then end the turn.
 - The extension captures the owner's typed reply. `resolve` then records: a question as `answered` or `follow_up`; a board as `picked` with `picks` (option IDs), a verbatim `quote` and the `extraction` (the rule the pick supports); a gate as `approved` with a verbatim `quote`, `revise` with the extraction as element → user effect → expected state, or `follow_up`.
 - `qa_round` records each review round in polish; `complete` closes a stage with evidence after its gate is approved.
 - Owner commands: `/zd [plan|review|implement] [--short] <brief>` explicitly starts a new run; `/zd approve <gate> [words]`, `/zd revise <gate> <feedback>`, `/zd pick <ids…>`, `/zd real-user <note>`, `/zd resume`, `/zd status`, `/zd off`. `/zerodesign` is the long form. To resume, reopen the same session; `/zd resume` shows an unanswered checkpoint without treating it as approved.
 
-**Other hosts:** keep `progress.md` in the run folder (current stage, pending board or gate, completed evidence, the owner's exact words) and read it on resume. Keep the brief, picks, gate log and evidence ledger in `decisions.md` ([template](assets/templates/decisions.md)).
+**Other hosts:** keep `progress.md` in the run folder (current stage, pending board or gate, completed evidence, the owner's exact words) and read it on resume. Use the same local server and read the submitted `ratings.json` as [Taste](prompts/02-taste.md) describes; it does not inject a chat message. Keep the brief, picks, gate log and evidence ledger in `decisions.md` ([template](assets/templates/decisions.md)).
 
 ## Run folder and scripts
 
 Run artifacts (boards, captures, recordings, `decisions.md`) live in a private run folder outside the site repo, served on the share for the owner. `brief.md` and `taste.md` are copied into the design repo once approved.
+
+The skill's own brief, taste (rated and contrast pairs), palette, and direction boards all use the [shared review canvas](assets/templates/board.html) rendered by `scripts/board_canvas.py`. Its fixed identity is a white `#FFFFFF` canvas with a quiet gray dot grid, the [ZeroDesign brand mark](assets/brand/mark.svg), near-black `#111111` type, bundled Noto Sans, and acid lime `#C8FF00` for review and selection. Never generate per-run board HTML/CSS or recolor the captured work. Drag blank space to pan, cards to move them, wheel/pinch to zoom; Fit and Jump recover any card. Added notes and positions live only in the browser for the same board URL; they do not edit Markdown, evidence or workflow decisions, and nothing is sent to an agent by adding a note. Screenshots and submitted ratings stay authoritative. Keep this identity separate from each project's design direction.
 
 `scripts/<tool>` means the installed skill's script: resolve the skill directory and call the absolute path. Do not copy scripts into the project. Tools: `reference-board` (find real sites in galleries), `taste-board` (same-frame, numbered, unlabelled pick boards for references and contrast pairs), `palette-board`, `stylescape-board` (direction boards), `animatic` (record motion), `visual-qa.py` (viewport matrix), `text-only-lint`, `originality-check`, `screen-map`, `scene-qa`, `design-tokens`, `design-lint`. A2UI (`a2ui-validate`, `hierarchy-check`, [guide](references/a2ui.md)) is for product screens only.
 

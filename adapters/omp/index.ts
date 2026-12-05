@@ -1,10 +1,12 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Type } from "@sinclair/typebox";
 import { refreshPayload } from "./payload";
+import { boardRatings, ratingBoard } from "./ratings";
 import {
   ask, boardOptionLimits, captureReply, complete, gateIds, openGate, openBoard, ownerCommand, pendingSummary, policy, portablePolicy,
-  recordQaRound, resolve, restore, routeFor, scope, stages, start, stateType,
+  recordBoardRating, recordQaRound, resolve, restore, routeFor, scope, stages, start, stateType,
   type Board, type Gate, type QaRound, type Resolution, type Scope, type Stage, type State,
 } from "./workflow";
 
@@ -46,12 +48,25 @@ export default function zerodesign(pi: Api): void {
   const portable = portablePolicy(readFileSync(new URL("../../skills/zerodesign/SKILL.md", import.meta.url), "utf8"));
   let state: State | undefined;
   let ownerRequest: string | undefined;
+  const ratings = boardRatings();
   const status = (ctx: Context) => ctx.ui.setStatus("zerodesign", state?.active
     ? `ZD ${state.mode}: ${state.pending ? `waiting for owner (${state.pending.gate?.id ?? state.pending.kind})` : state.stage}` : undefined);
   const persist = (next: State, ctx: Context) => {
-    state = next;
     pi.appendEntry(stateType, next);
+    state = next;
     status(ctx);
+  };
+  const showRatings = (board: Board, ctx: Context, local = ratingBoard(board)) => {
+    const { ratingScope } = board;
+    if (!ratingScope) throw new Error("The board is not bound to an OMP checkpoint.");
+    return ratings.show(local, ratingScope,
+      () => state?.active === true && (state.pending?.board?.ratingScope === ratingScope ||
+        state.ratings?.some(rating => rating.checkpoint === ratingScope) === true),
+      receipt => {
+        if (!state) throw new Error("No Zerodesign run is open.");
+        const next = recordBoardRating(state, receipt);
+        if (next !== state) persist(next, ctx);
+      });
   };
   const route = async (next: State, ctx: Context) => {
     if (!next.active || next.stage === "done") return;
@@ -68,11 +83,15 @@ export default function zerodesign(pi: Api): void {
   for (const event of ["session_start", "session_switch", "session_branch", "session_tree", "session_compact"]) {
     pi.on(event, (_event, ctx) => {
       state = ctx.agent.kind === "main" ? restore(ctx.sessionManager.getBranch()) : undefined;
-      if (event !== "session_compact") ownerRequest = undefined;
+      if (event !== "session_compact") {
+        ownerRequest = undefined;
+        ratings.close();
+      }
       status(ctx);
     });
   }
   pi.on("session_stop", () => { ownerRequest = undefined; });
+  pi.on("session_shutdown", () => { ratings.close(); });
   // The owner's own typed words are the only source of a reply; the model never writes one.
   pi.on("input", (event: { text: string; source: string }, ctx) => {
     if (ctx.agent.kind !== "main" || event.source === "extension" || event.text.trim().startsWith("/")) return;
@@ -89,6 +108,7 @@ export default function zerodesign(pi: Api): void {
     }
     if (command === "off") {
       if (state) persist({ ...state, active: false }, ctx);
+      ratings.close();
       return;
     }
     if (/^real-user(?:\s|$)/.test(command)) {
@@ -101,7 +121,11 @@ export default function zerodesign(pi: Api): void {
     const next = decision ? ownerCommand(state, command) : resume ? state : start(command);
     if (!next?.active) throw new Error("No active Zerodesign workflow to resume.");
     if (resume && next.pending) {
-      pi.sendMessage({ customType: "zerodesign:pending", display: true, details: next.pending, content: pendingSummary(next.pending).join("\n") });
+      const local = next.pending.board?.ratingId ? await showRatings(next.pending.board, ctx) : undefined;
+      const text = state?.pending ? pendingSummary(state.pending) : ["The rating submission is saved."];
+      if (local) text.push(`Local rating board: ${local}`);
+      const details = local ? { pending: state?.pending, ratingUrl: local } : next.pending;
+      pi.sendMessage({ customType: "zerodesign:pending", display: true, details, content: text.join("\n") });
       return;
     }
     if (resume && next.stage === "done") {
@@ -109,6 +133,7 @@ export default function zerodesign(pi: Api): void {
       return;
     }
     await route(next, ctx);
+    if (!decision && !resume) ratings.close();
     if (next !== state) persist(next, ctx);
     // OMP owns command expansion. The queued user message is ordinary text.
     pi.sendUserMessage(`Zerodesign ${decision ? "owner decision recorded in checkpoint state" : "request"}. Resume stage ${next.stage}.\n\n${next.brief}`);
@@ -136,6 +161,7 @@ export default function zerodesign(pi: Api): void {
         options: Type.Array(Type.Object({ id: text, label: text }, { additionalProperties: false }),
           { minItems: boardOptionLimits.min, maxItems: boardOptionLimits.referenceMax }),
         recommended: text, question: text,
+        ratingDirectory: Type.Optional(Type.String({ description: "Absolute output directory of the first board generated with --ratings." })),
       }, { additionalProperties: false })),
       gate: Type.Optional(Type.Object({
         id: Type.Union(gateIds.map(id => Type.Literal(id))),
@@ -161,11 +187,13 @@ export default function zerodesign(pi: Api): void {
     }, { additionalProperties: false }),
     async execute(_id, params, _signal, _update, ctx) {
       if (ctx.agent.kind !== "main") throw new Error("Only the main session may checkpoint its workflow.");
+      let ratingUrl: string | undefined;
       if (params.action === "start") {
         if (!state?.active || state.stage === "done") {
           if (!ownerRequest?.trim()) throw new Error("Start needs the owner's current chat request. Send one or use /zd <brief>.");
           const next = start(ownerRequest);
           await route(next, ctx);
+          ratings.close();
           persist(next, ctx);
         }
       } else if (params.action !== "status") {
@@ -173,7 +201,21 @@ export default function zerodesign(pi: Api): void {
         switch (params.action) {
           case "scope": next = scope(state, { mode: params.mode, depth: params.depth }); break;
           case "ask": next = ask(state, params.question); break;
-          case "board": next = openBoard(state, params.board); break;
+          case "board": {
+            const board = params.board;
+            if (!board?.ratingDirectory) {
+              next = openBoard(state, board);
+              break;
+            }
+            const local = ratingBoard(board);
+            if (local.saved) {
+              throw new Error("This board was already submitted. Generate a new board in a fresh run directory.");
+            }
+            const rated = { ...board, ratingId: local.id, ratingScope: randomUUID() };
+            next = openBoard(state, rated);
+            ratingUrl = await showRatings(rated, ctx, local);
+            break;
+          }
           case "gate": next = openGate(state, params.gate); break;
           case "resolve": next = resolve(state, params.resolution); break;
           case "qa_round": next = recordQaRound(state, params.qaRound); break;
@@ -182,7 +224,8 @@ export default function zerodesign(pi: Api): void {
         if (state?.stage !== next.stage) await route(next, ctx);
         persist(next, ctx);
       }
-      return { content: [{ type: "text", text: JSON.stringify(state ?? null) }], details: state ?? null };
+      const result = ratingUrl && state ? { ...state, ratingUrl } : state ?? null;
+      return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
     },
   });
   pi.on("before_agent_start", async (event, ctx) => {

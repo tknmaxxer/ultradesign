@@ -27,7 +27,7 @@ OMP에서는 위처럼 말로 요청하면 시작합니다. 진행 중인 실행
 ### 진행 순서
 
 1. **브리프.** 자료를 먼저 다 읽고, 도구로 알 수 없는 사실만 최대 세 번 묻습니다. 취향은 묻지 않습니다.
-2. **취향.** 실제 사이트 12–20곳을 같은 크기로 캡처한 보드에서 좋은 것·싫은 것 번호를 고릅니다. 이어서 우리 콘텐츠로 한 가지씩만 다른 시안 쌍(글꼴, 정렬, 이미지 역할, 모션 …)을 고릅니다. 결과는 근거가 붙은 규칙 `taste.md`.
+2. **취향.** 실제 사이트 12–20곳을 같은 크기로 캡처한 보드에서 원하는 카드만 1–5점으로 평가하고 로컬에서 제출합니다. 이어서 우리 콘텐츠로 한 가지씩만 다른 시안 쌍(글꼴, 정렬, 이미지 역할, 모션 …)을 고릅니다. 결과는 근거가 붙은 규칙 `taste.md`.
 3. **방향.** 규칙 안에서 서로 다른 세 방향을 실제 HTML로 만들고 하나를 추천합니다. 하나를 고르거나 섞습니다.
 4. **시스템.** 프로젝트마다 `<project>-design` 레포: `DESIGN.md`(값의 유일한 출처) → 생성된 토큰, React 컴포넌트, Storybook(기초·상태·페이지 전체), `llms.txt`, 드리프트 테스트. [horon-ai/design](https://github.com/horon-ai/design)과 [SEED](https://seed-design.io/llms.txt) 구조를 따릅니다.
 5. **페이지.** 사이트맵의 페이지를 각각 따로, 충분한 길이로 만듭니다. 섹션마다 할 일과 시각 역할이 있고, 디자인 레포의 토큰·컴포넌트만 씁니다. 회사·브랜드 사이트는 인트로 로딩, 타이포그래피 연출, 모션그래픽을 반드시 다룹니다. 모션 줄이기 버전 포함.
@@ -60,8 +60,9 @@ OMP: a plain chat request to use Zerodesign starts the workflow through `zerodes
 Run from the checkout, or from the installed skill's `scripts/` with `uv run --script`.
 
 ```sh
+uv run --script skills/zerodesign/scripts/brief-board.py /path/to/run/brief.md
 scripts/reference-board 'company site studio' --kind mood --platform web --screenshot
-skills/zerodesign/scripts/taste-board --items refs.json --out taste/r1 --shuffle 7 --number --question '마음에 드는 것 3개, 싫은 것 3개'
+skills/zerodesign/scripts/taste-board --items refs.json --out taste/r1 --shuffle 7 --number --ratings
 scripts/palette-board --input palettes.json --out palette.html
 scripts/stylescape-board --input directions.json --out board/index.html
 scripts/animatic --url http://127.0.0.1:4321/a.html --out out/animatic --widths 1440,390
@@ -74,6 +75,10 @@ scripts/originality-check --url http://127.0.0.1:4321/ --reference https://examp
 
 The Storybook template (`skills/zerodesign/assets/templates/storybook`) is the system stage's review surface. A2UI (`a2ui-validate`, `hierarchy-check`) remains for product screens. `animatic` and `scene-qa` need Playwright Chromium; `animatic` also needs `ffmpeg`. With the owner's permission, `reference-board --cdp http://127.0.0.1:9222` uses his logged-in Chrome; access stops are recorded, not bypassed. Keep boards and captures private.
 
+For OMP, pass the generated output directory as `board.ratingDirectory` and open the returned `ratingUrl`. Other hosts, including Codex, Antigravity and Claude Code, can run `node <skill-dir>/scripts/taste-board-serve.mjs <board-directory>` and open its printed URL. Both are loopback-only and save `ratings.json`; OMP also records the submission in the active checkpoint. Other hosts read the receipt on the next turn rather than receiving a chat message. Keep the local URL private. A submission is not a taste-stage approval.
+
+Brief, taste/contrast, palette and direction boards render from one [canvas template](skills/zerodesign/assets/templates/board.html). Each uses the same white dotted canvas, dark type, movable cards, image enlargement, fit and jump controls, and editable note cards. Drag empty space to pan; wheel or pinch to zoom. Card positions and notes persist in the same browser at the same generated board URL, not across devices or in the Markdown/JSON source. Only the taste board's explicit rating submission writes `ratings.json`; notes do not submit or approve anything. The renderer embeds its style, interaction code, mark and the needed glyphs from Noto Sans for Latin, Greek, Cyrillic, Korean, Japanese, simplified and traditional Chinese, Arabic, Devanagari, Thai, and Hebrew. Set `brief-board.py --lang` to the document language so it chooses the appropriate shared CJK glyphs. Unbundled glyphs, including newly typed ones, use the browser's fallback. Fonts come from the [pinned Google Fonts source](https://github.com/google/fonts/tree/4662aa00aa3cbe69de11428b65ead922c2ab9683/ofl) and ship with their [SIL Open Font License](skills/zerodesign/assets/fonts/OFL.txt).
+
 Details: [workflow](skills/zerodesign/SKILL.md) · [asking the owner](skills/zerodesign/references/asking.md) · [craft checklist](skills/zerodesign/references/craft.md) · [role briefs](skills/zerodesign/references/roles.md) · [source catalog](skills/zerodesign/references/catalog.md) · [lessons from Ultradesign](docs/lessons.md).
 
 ## Verification
@@ -83,6 +88,7 @@ bun test
 bun run test:host
 node tests/visual-qa-smoke.mjs
 uv run --script tests/a2ui-tools-smoke.py
+uv run --script tests/board-canvas-smoke.py
 skills-ref validate skills/zerodesign
 git diff --check
 ```
