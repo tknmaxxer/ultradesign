@@ -40,8 +40,16 @@ a { color: inherit; text-underline-offset: .2em }
 .move-handle { display: flex; align-items: center; gap: 7px; padding: 0; min-height: 30px; color: inherit; font: inherit; text-align: start; cursor: move; text-wrap: balance }
 .move-handle::before { content: ""; width: 9px; height: 14px; flex: none; background: radial-gradient(circle, currentColor 1px, transparent 1.2px) 0 0/4px 5px; opacity: .65 }
 .move-handle:not(:disabled):hover { background: transparent; color: var(--ink) }
-.note-edit { padding: 5px 7px; font-size: 14px; color: var(--muted); font-weight: 650 }
+.note-edit, .card-comment, .feedback-target { padding: 5px 7px; font-size: 14px; color: var(--muted); font-weight: 650; border-radius: 6px; white-space: nowrap }
+.node-label > span { margin-inline-start: auto }
 .note-card .frame p { white-space: pre-wrap }
+.feedback-card .frame { border-inline-start: 3px solid var(--lime) }
+.frame .feedback-body { white-space: pre-wrap }
+.frame .feedback-state { font-size: 13px; color: var(--muted) }
+.feedback-reply { margin-top: 14px; padding: 12px 14px; border-radius: 6px; background: #f4f5f6 }
+.feedback-reply strong { display: block; font-size: 13px; color: var(--muted); margin-bottom: 3px }
+.frame .feedback-reply p { white-space: pre-wrap; font-size: 16px }
+.frame [hidden], .editor [hidden], .revision-status[hidden] { display: none }
 .frame { background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius); padding: 23px; box-shadow: 0 2px 6px #11111106; min-width: 0 }
 .frame h1 { font-size: 40px; font-weight: 760; letter-spacing: -.045em }
 .frame h2 { font-size: 23px; font-weight: 730; letter-spacing: -.025em; margin-bottom: 12px }
@@ -90,6 +98,10 @@ blockquote { margin: 13px 0 0; padding-inline-start: 12px; border-inline-start: 
 .hint { position: fixed; left: 10px; bottom: 19px; padding: 5px 8px; border-radius: 6px; background: var(--paper); font-size: 12px; color: var(--muted); pointer-events: none }
 .storage-status { position: fixed; top: 74px; right: 16px; max-width: calc(100% - 32px); font-size: 12px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 6px 9px; z-index: 2 }
 .storage-status[hidden] { display: none }
+.revision-status { position: fixed; z-index: 3; bottom: 80px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: calc(100% - 32px); padding: 4px 4px 4px 14px; background: var(--paper); border: 1px solid var(--ink); border-radius: 9px; box-shadow: 0 3px 14px #1111110a; font-size: 14px; font-weight: 650 }
+.revision-status button { min-height: 44px; padding: 0 13px; border-radius: 6px; background: var(--lime); font-weight: 700; white-space: nowrap }
+.revision-status button:not(:disabled):hover { background: var(--lime); box-shadow: inset 0 0 0 1px var(--ink) }
+body[data-rated=true] .revision-status { bottom: 144px }
 fieldset { margin: 15px 0 0; padding: 0; border: 0; min-width: 0 }
 legend { padding: 0; margin-bottom: 6px; font-size: 14px; color: var(--muted); font-weight: 650 }
 .scores { display: flex; gap: 5px; flex-wrap: wrap }
@@ -122,7 +134,9 @@ dialog img { display: block; max-width: 100%; max-height: calc(90dvh - 78px); he
 .editor input, .editor textarea { width: 100%; font: inherit; font-weight: 400; border: 1px solid #c7c9cd; border-radius: 6px; padding: 10px 11px; color: var(--ink); background: var(--paper) }
 .editor textarea { min-height: 116px; resize: vertical }
 .editor input:focus-visible, .editor textarea:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px }
-.editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px }
+.editor-hint { font-size: 14px; color: var(--muted); line-height: 1.5 }
+.editor-status { min-height: 1.4em; margin-top: 10px; font-size: 13px; color: var(--muted) }
+.editor-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px }
 .editor-actions button { border: 1px solid var(--line); border-radius: 6px; padding: 0 14px; min-height: 44px; font-weight: 650 }
 .editor-actions button[type=submit] { background: var(--lime); border-color: transparent }
 @media (max-width: 760px) {
@@ -137,6 +151,8 @@ dialog img { display: block; max-width: 100%; max-height: calc(90dvh - 78px); he
   .zoom-panel output { min-width: 43px }
   .zoom-panel button { min-width: 42px; padding: 0 }
   .rating-actions { bottom: 72px; left: 10px; right: 10px; transform: none; max-width: none; justify-content: space-between }
+  .revision-status { bottom: 72px; left: 10px; right: 10px; transform: none; max-width: none; justify-content: space-between }
+  body[data-rated=true] .revision-status { bottom: 134px }
 }
 @media (max-width: 1100px) { .hint { display: none } }
 @media (max-width: 355px) { .brand { font-size: 13px } .toolbar-group { padding: 0 7px; gap: 5px } .add-card { font-size: 13px; padding: 0 2px } .stage { max-width: 62px; overflow: hidden; text-overflow: ellipsis } }
@@ -144,5 +160,5 @@ dialog img { display: block; max-width: 100%; max-height: calc(90dvh - 78px); he
   .viewport { position: static; overflow: visible; background: none }
   .world, .world.ready { position: static; visibility: visible; transform: none !important; display: grid; width: 100%; grid-template-columns: 1fr 1fr; gap: 12px }
   .world.ready .node { position: static; width: auto !important; break-inside: avoid }
-  .toolbar, .dock, .zoom-panel, .hint, .storage-status, .rating-actions, .note-edit, dialog { display: none }
+  .toolbar, .dock, .zoom-panel, .hint, .storage-status, .revision-status, .rating-actions, .note-edit, .card-comment, .feedback-target, dialog { display: none }
 }

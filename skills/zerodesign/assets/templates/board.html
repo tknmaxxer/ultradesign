@@ -28,6 +28,7 @@ $font_license
   $actions
   $form_close
   <div class="storage-status" role="status" hidden></div>
+  <div class="revision-status" role="status" hidden><span>$revision</span><button type="button" id="reload-board">$reload</button></div>
   <div class="hint">$hint</div>
   <nav class="dock" aria-label="$nav_label">
     <button type="button" class="overview" data-fit>$overview</button><span class="divider"></span>
@@ -42,12 +43,15 @@ $font_license
   <dialog class="editor" id="note-editor" aria-labelledby="editor-title">
     <form>
       <h2 id="editor-title">$add_card</h2>
-      <label>$note_title<input name="title" required maxlength="80" autocomplete="off"></label>
+      <p class="editor-hint" hidden>$feedback_hint</p>
+      <label class="title-field">$note_title<input name="title" required maxlength="80" autocomplete="off"></label>
       <label>$note_body<textarea name="body" required maxlength="4000"></textarea></label>
+      <p class="editor-status" role="status"></p>
       <div class="editor-actions"><button type="button" id="cancel-note">$cancel</button><button type="submit">$save</button></div>
     </form>
   </dialog>
   $extra
+  <script type="application/json" id="zd-board">$manifest</script>
   <script>$script</script>
   $rating_script
 </body>

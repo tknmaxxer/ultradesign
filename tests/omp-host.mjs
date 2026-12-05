@@ -16,10 +16,19 @@ const sessionDir = join(temporary, "sessions");
 const hookLog = join(temporary, "before-payload.jsonl");
 const ratingDirectory = join(temporary, "rating-board");
 const boardOptions = Array.from({ length: 20 }, (_, index) => ({ id: String(index + 1), label: `Reference ${index + 1}` }));
+const canvasDirectory = join(temporary, "canvas-board");
+const canvasPath = join(canvasDirectory, "brief.html");
+const canvasComment = "Shorten the visitor line.";
+// The server reads only the rendered card manifest; the generators' full canvas is covered by board-canvas-smoke.py.
+const boardHtml = (id, cards) => `<!doctype html><body data-board="${id}"><script type="application/json" id="zd-board">${JSON.stringify({ board: id, cards })}</script></body>`;
+const ratingId = randomUUID();
 await mkdir(ratingDirectory);
+await mkdir(canvasDirectory);
 await writeFile(join(ratingDirectory, "key.json"), JSON.stringify({
-  ratingId: randomUUID(), items: boardOptions.map(({ id }) => ({ label: id, shots: {} })),
+  ratingId, items: boardOptions.map(({ id }) => ({ label: id, shots: {} })),
 }));
+await writeFile(join(ratingDirectory, "index.html"), boardHtml(ratingId, boardOptions.map(({ id }) => [`o-${id}`, id])));
+await writeFile(canvasPath, boardHtml(randomUUID(), [["intro", "Brief"], ["section-1", "Visitors"]]));
 await mkdir(work, { recursive: true });
 await mkdir(agentDir, { recursive: true });
 await mkdir(copied, { recursive: true });
@@ -51,6 +60,8 @@ let childrenInFlight = 0;
 let maximumParallelChildren = 0;
 let wireError;
 let ratingUrl;
+let canvasUrl;
+let canvasRequested = false;
 const naturalRequest = "Zerodesign으로 이 포트폴리오 사이트를 처음부터 다시 디자인해 주세요.";
 const owned = /<omp-zerodesign-policy>[\s\S]*?<\/omp-zerodesign-policy>/g;
 const messageText = ({ content }) => typeof content === "string" ? content : content.map(block => block.text ?? "").join("\n");
@@ -90,9 +101,11 @@ const server = Bun.serve({
       const picks = policyStage ? between(system, "Owner picks", ".\nReview evidence:") : opened?.picks ?? [];
       const ratings = policyStage ? between(system, "Owner board ratings", ". A submitted rating board") : [];
       const rounds = policyStage ? between(system, "Review evidence", ". Real-user validation") : opened?.qaRounds ?? [];
+      const comments = policyStage ? between(system, "Owner canvas feedback", '. action="canvas"') : [];
       if (pending?.board?.ratingId && last?.role === "tool") ratingUrl ??= JSON.parse(messageText(last)).ratingUrl;
+      if (canvasRequested && !canvasUrl && last?.role === "tool") canvasUrl = JSON.parse(messageText(last)).canvasUrl;
       const rejected = last?.role === "tool" && /Error|requires|needs|pending/.test(JSON.stringify(last.content));
-      received.push({ scenario, child, policyStage, stage, mode, depth, pending, decisions, feedback, picks, ratings, payload });
+      received.push({ scenario, child, policyStage, stage, mode, depth, pending, decisions, feedback, picks, ratings, comments, payload });
       let call;
       let text = `Observed ${scenario}, ${stage ?? "inactive"}.`;
       const replies = pending?.exchanges.at(-1).replies ?? [];
@@ -153,6 +166,9 @@ const server = Bun.serve({
           };
         } else if (stage === "polish" && !rounds.length) {
           call = tool({ action: "qa_round", qaRound: { round: 0, method: "fallback", reviewer: "independent", report: "qa/baseline.md", openFindings: [] } });
+        } else if (scenario === "full" && stage === "taste" && picks.length && !canvasRequested) {
+          canvasRequested = true;
+          call = tool({ action: "canvas", canvas: { path: canvasPath } });
         } else if (gated(stage, mode) && !decisions.some(decision => decision.id === stage) && !rejected) {
           call = gate(stage);
         } else if (!rejected) {
@@ -237,7 +253,7 @@ function startClient(sessionFile) {
     return result.data;
   };
   return {
-    events, rpc,
+    events, rpc, wait,
     async prompt(message, invokesAgent = true) {
       const from = events.length;
       const result = await rpc("prompt", { message });
@@ -353,6 +369,12 @@ try {
   await client.close();
   client = startClient(sessionFile);
   await client.prompt("/zd resume");
+  const reopened = (await client.rpc("get_messages")).messages.findLast(message => message.customType === "zerodesign:canvases");
+  assert.equal(reopened?.details?.length, 1, "Resume should serve the run's boards again");
+  const reopenedUrl = reopened.details[0].slice(`Canvas ${join(ratingDirectory, "index.html")}: `.length);
+  assert.match(reopenedUrl, /^http:\/\/127\.0\.0\.1:\d+\/[0-9a-f-]{36}\/$/, reopened.details[0]);
+  const reopenedReceipt = await fetch(new URL("ratings", reopenedUrl));
+  assert.deepEqual(await reopenedReceipt.json(), receipt, "A submitted rating board reopens bound to its receipt");
   assert.equal(main().at(-1).stage, "taste", "A rating submission does not approve taste");
   assert.equal(main().at(-1).ratings.length, 1, "Retry must not duplicate the restored receipt");
   assert.deepEqual(main().at(-1).ratings[0].ratings, { 1: 1, 20: 1 });
@@ -360,6 +382,29 @@ try {
   await client.prompt("/zd pick 1 2");
   assert.deepEqual(main().at(-1).picks[0].picks, ["1", "2"]);
   assert.equal(main().at(-1).picks[0].by, "owner-command");
+  assert.match(canvasUrl, /^http:\/\/127\.0\.0\.1:/);
+  assert.equal(main().at(-1).pending.gate.id, "taste");
+  const comment = (body, origin = new URL(canvasUrl).origin) => fetch(new URL("feedback", canvasUrl), {
+    method: "POST", headers: { Origin: origin, "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  assert.equal((await comment({ card: "section-1", body: canvasComment }, "https://other.example")).status, 403);
+  assert.equal((await comment({ card: "nope", body: canvasComment })).status, 400);
+  const beforeComment = received.length;
+  const fromComment = client.events.length;
+  const commentResponse = await comment({ card: "section-1", body: canvasComment });
+  assert.equal(commentResponse.status, 200);
+  const saved = await commentResponse.json();
+  await client.wait(event => event.type === "agent_end", fromComment);
+  assert(received.length > beforeComment, "A canvas comment should start an agent turn");
+  const woken = main().at(-1);
+  assert.deepEqual(woken.comments.map(item => [item.id, item.card, item.cardLabel, item.body, item.path]),
+    [[saved.id, "section-1", "Visitors", canvasComment, canvasPath]]);
+  assert(JSON.stringify(woken.payload.messages).includes(canvasComment), "The comment should reach the model");
+  assert.equal(woken.picks.length, 1, "A comment is not a pick");
+  assert.equal(woken.pending.gate.id, "taste", "A comment leaves the pending gate open");
+  assert.deepEqual(woken.pending.exchanges.at(-1).replies, [], "A comment is not an owner reply");
+  assert.equal(woken.decisions.filter(decision => decision.id === "taste").length, 0, "A comment never approves");
+  assert.deepEqual(JSON.parse(await readFile(join(canvasDirectory, "brief.feedback.json"), "utf8")).items.map(item => item.id), [saved.id]);
   await goAhead(5);
   assert.deepEqual(visited("full"),
     [undefined, "brief", "taste", "direction", "system", "page", "polish", "done"]);
@@ -396,10 +441,12 @@ try {
   assert(states.some(state => state.realUser[0]?.note.startsWith("Two clinic directors")));
   assert(states.some(state => state.checkpoints.length === 3 && state.stage === "done" && state.depth === "short"));
   assert(states.some(state => state.depth === "full" && state.checkpoints.length === 6 && state.stage === "done"));
+  assert(states.some(state => state.canvasFeedback?.[0]?.body === canvasComment && state.canvases?.some(canvas => canvas.path === canvasPath)),
+    "The canvas comment and its served board should persist in the run");
   assert(states.some(state => state.brief === naturalRequest && state.ratings?.[0].ratings["20"] === 1),
     "The original chat brief and its large-board ratings should persist in the resumed run");
   assert.equal(states.at(-1).active, false);
-  console.log(`OMP installed-host checks passed: chat start, 20-option rating board across restart, aliases, owner replies, gate approval, follow-up, revise, read-only modes, model routes, native parallel task, and payload refresh. Evidence: ${temporary}`);
+  console.log(`OMP installed-host checks passed: chat start, 20-option rating board across restart, canvas comment waking a turn, aliases, owner replies, gate approval, follow-up, revise, read-only modes, model routes, native parallel task, and payload refresh. Evidence: ${temporary}`);
 } finally {
   if (client) await client.close();
   server.stop(true);

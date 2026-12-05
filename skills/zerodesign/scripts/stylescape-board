@@ -25,7 +25,7 @@ from pathlib import Path
 import shutil
 from urllib.parse import urlsplit
 from visual_tools import run
-from board_canvas import card, render_board, screen
+from board_canvas import board_identity, card, render_board, screen
 
 
 def main():
@@ -99,7 +99,9 @@ def main():
         cards.append(card(card_id, name, body, kind="direction-card", caption=caption))
         options.append((card_id, name))
     content = f'<div class="column">{cards[0]}</div><div class="column">{"".join(cards[1:])}</div>'
-    args.out.write_text(render_board("Direction board", "Direction", content, options, layout="direction"), encoding="utf-8")
+    board = render_board("Direction board", "Direction", content, options, layout="direction",
+                         board_key=board_identity(args.out))
+    args.out.write_text(board, encoding="utf-8")
     manifest = {"recommended": data["recommended"], "directions": list(rendered),
                 "assets": [{"source": str(source), "file": f"board-assets/{name}"} for source, name in assets.items()]}
     (args.out.parent / "stylescape.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")

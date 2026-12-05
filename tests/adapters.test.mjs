@@ -31,7 +31,7 @@ for (const host of hosts) {
       'scripts/reference-board', 'scripts/palette-board', 'scripts/design-tokens', 'scripts/design-lint',
       'scripts/a2ui-validate', 'scripts/hierarchy-check', 'scripts/screen-map',
       'scripts/stylescape-board', 'scripts/animatic', 'scripts/text-only-lint', 'scripts/originality-check',
-      'scripts/scene-qa', 'scripts/visual_tools.py', 'scripts/taste-board-serve.mjs', 'scripts/taste-board-ratings.js',
+      'scripts/scene-qa', 'scripts/visual_tools.py', 'scripts/board-serve.mjs', 'scripts/board-feedback.mjs', 'scripts/taste-board-ratings.js',
       'assets/a2ui/v1_0/agent_to_renderer.json', 'assets/templates/guard/check.mjs',
       'scripts/brief-board.py', 'scripts/board_canvas.py', 'assets/templates/board.html',
       'assets/templates/board-canvas.css', 'assets/templates/board-canvas.js', 'assets/templates/brief.md',

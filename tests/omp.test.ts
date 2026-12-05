@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { refreshPayload } from "../adapters/omp/payload";
 import {
-  ask, captureReply, complete, openGate, openBoard, openQuestion, ownerCommand, policy, portablePolicy, recordQaRound, resolve,
-  restore, routeFor, scope, sequence, stages, start, stateType, type Gate, type GateId, type Stage, type State,
+  ask, captureReply, complete, openGate, openBoard, openQuestion, ownerCommand, policy, portablePolicy, recordCanvasFeedback,
+  recordQaRound, registerCanvas, resolve, restore, routeFor, scope, sequence, stages, start, stateType,
+  type Gate, type GateId, type Stage, type State,
 } from "../adapters/omp/workflow";
 
 const at = "2026-11-25T03:00:00.000Z";
@@ -341,5 +342,44 @@ describe("OMP owned policy", () => {
       .toEqual({ config: { systemInstruction: { parts: [{ text: next }] }, tools } });
     expect(refreshPayload({ commandInput: { system: [{ text: old }], toolConfig: tools } }, "bedrock-converse-stream", next))
       .toEqual({ commandInput: { system: [{ text: next }], toolConfig: tools } });
+  });
+});
+
+describe("OMP canvas feedback", () => {
+  const comment = (id: string) => ({
+    id, card: "section-1", cardLabel: "Visitors", body: "Shorter, please.", submittedAt: at,
+    path: "/run/brief.html", boardId: "11111111-1111-4111-8111-111111111111",
+  });
+
+  test("served boards are remembered per path; a re-render with a new identity replaces the entry", () => {
+    const state = framed();
+    const once = registerCanvas(state, { path: "/run/brief.html", boardId: "a" });
+    expect(registerCanvas(once, { path: "/run/brief.html", boardId: "a" })).toBe(once);
+    const twice = registerCanvas(registerCanvas(once, { path: "/run/palette.html", boardId: "b" }), { path: "/run/brief.html", boardId: "c" });
+    expect(twice.canvases).toEqual([{ path: "/run/palette.html", boardId: "b" }, { path: "/run/brief.html", boardId: "c" }]);
+    expect(() => registerCanvas({ ...state, active: false }, { path: "/run/brief.html", boardId: "a" })).toThrow("No active");
+  });
+
+  test("a comment is recorded once and never resolves the pending gate or counts as a reply", () => {
+    const pending = openGate(framed(), gate("taste"));
+    const recorded = recordCanvasFeedback(pending, comment("fb-1"));
+    expect(recorded.canvasFeedback).toEqual([comment("fb-1")]);
+    expect(recorded.pending).toEqual(pending.pending);
+    expect(recorded.pending!.exchanges[0].replies).toEqual([]);
+    expect(recorded.decisions).toEqual(pending.decisions);
+    expect(recordCanvasFeedback(recorded, comment("fb-1"))).toBe(recorded);
+    expect(() => resolve(recorded, { outcome: "approved", extraction: "Canvas comment.", quote: "Shorter, please." }))
+      .toThrow("No owner reply");
+    const off = { ...pending, active: false };
+    expect(recordCanvasFeedback(off, comment("fb-2"))).toBe(off);
+  });
+
+  test("the policy carries comments and the reply tool, and allows answering them while a reply is pending", () => {
+    const state = recordCanvasFeedback(openGate(framed(), gate("taste")), comment("fb-1"));
+    const block = policy(state, "/s", "P", {});
+    expect(JSON.parse(/Owner canvas feedback: (\[.*?\])\. action="canvas"/.exec(block)![1])).toEqual([comment("fb-1")]);
+    expect(block).toContain(JSON.stringify("/s/scripts/board-feedback.mjs"));
+    expect(block).toContain("except answering canvas feedback");
+    expect(block).toContain("never a pick, rating or approval");
   });
 });

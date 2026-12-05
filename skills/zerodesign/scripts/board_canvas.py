@@ -7,7 +7,9 @@ from html.parser import HTMLParser
 from io import BytesIO
 import json
 from pathlib import Path
+import re
 from string import Template
+from uuid import uuid4
 
 from fontTools import subset
 from fontTools.ttLib import TTFont
@@ -37,6 +39,11 @@ COPY = {
         "save_error": "브라우저 저장 공간을 사용할 수 없습니다. 새로고침하면 변경 내용이 사라질 수 있습니다.",
         "read_error": "저장된 배치를 읽을 수 없습니다. 기본 배치를 사용합니다.",
         "picture": "전체 캡처 보기",
+        "feedback": "의견", "feedback_title": "의견 보내기", "send": "보내기", "sending": "보내는 중…",
+        "feedback_hint": "이 카드에 대한 의견이 에이전트에게 전달됩니다. 선택이나 승인으로 기록되지는 않습니다.",
+        "send_error": "보내지 못했습니다. 다시 시도해 주세요.", "waiting": "답변 대기", "replied": "답변",
+        "go_to_card": "원래 카드로 이동", "revision": "수정본이 준비됐습니다.", "reload": "다시 불러오기",
+        "disconnected": "로컬 연결이 끊겼습니다. 보드를 다시 열어 주세요.",
     },
     "en": {
         "canvas_label": "Infinite review canvas", "add_card": "Add card", "edit_card": "Edit card",
@@ -48,8 +55,22 @@ COPY = {
         "save_error": "Browser storage is unavailable. Changes may be lost on reload.",
         "read_error": "Could not read the saved layout. Showing the default layout.",
         "picture": "View full capture",
+        "feedback": "Comment", "feedback_title": "Send a comment", "send": "Send", "sending": "Sending…",
+        "feedback_hint": "The agent receives this comment about the card. It is not recorded as a pick or an approval.",
+        "send_error": "Could not send. Try again.", "waiting": "Awaiting reply", "replied": "Reply",
+        "go_to_card": "Go to the card", "revision": "A revised board is ready.", "reload": "Reload",
+        "disconnected": "The local connection was lost. Reopen the board.",
     },
 }
+
+
+def board_identity(path):
+    """Reuse the ID of a board already rendered at this path so notes and feedback stay attached to a revision."""
+    try:
+        found = re.search(r'<body data-board="([0-9a-f-]{36})"', Path(path).read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        found = None
+    return found.group(1) if found else str(uuid4())
 
 
 def ui_copy(lang):
@@ -122,8 +143,9 @@ def screen(src, caption, *, alt="", lang="en", image_class="", width=None):
     )
 
 
-def render_board(title, stage, content, options, *, lang="en", layout="cards",
-                 actions="", rated=False, board_key=None, extra=""):
+def render_board(title, stage, content, options, *, board_key, lang="en", layout="cards",
+                 actions="", rated=False, extra=""):
+    """`options` lists every card as (id, label); the local server accepts feedback only for these cards."""
     copy = ui_copy(lang)
     parser = VisibleText()
     parser.feed(content + actions)
@@ -139,12 +161,12 @@ def render_board(title, stage, content, options, *, lang="en", layout="cards",
     digest = b64encode(sha256(script.encode("utf-8")).digest()).decode("ascii")
     policy = (
         f"default-src 'none'; img-src 'self' data: file:; font-src data:; media-src 'self' file:; "
-        f"style-src 'unsafe-inline'; script-src 'sha256-{digest}'"
-        + (" 'self'; connect-src 'self'" if rated else "")
-        + "; base-uri 'none'; form-action 'none'"
+        f"style-src 'unsafe-inline'; script-src 'sha256-{digest}'" + (" 'self'" if rated else "")
+        + "; connect-src 'self'; base-uri 'none'; form-action 'none'"
     )
-    if board_key is None:
-        board_key = sha256((title + "\n" + content).encode("utf-8")).hexdigest()[:24]
+    manifest = json.dumps({"board": board_key, "cards": [[key, label] for key, label in options]}, ensure_ascii=False)
+    # An application/json script is data, never executable; escape its HTML boundary.
+    manifest = manifest.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
     mark = b64encode((ASSETS / "brand/mark.svg").read_bytes()).decode("ascii")
     return Template((TEMPLATES / "board.html").read_text(encoding="utf-8")).substitute(
         **{key: escape(value) for key, value in copy.items()},
@@ -158,5 +180,5 @@ def render_board(title, stage, content, options, *, lang="en", layout="cards",
         font_license=(ASSETS / "fonts/OFL.txt").read_text(encoding="utf-8"),
         form_open='<form id="ratings">' if rated else "", form_close="</form>" if rated else "",
         rating_script='<script type="module" src="ratings.js"></script>' if rated else "",
-        extra=extra,
+        extra=extra, manifest=manifest,
     )

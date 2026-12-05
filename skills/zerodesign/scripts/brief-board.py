@@ -14,7 +14,7 @@ from xml.etree.ElementTree import Element, SubElement
 
 from markdown import Markdown
 from markdown.treeprocessors import Treeprocessor
-from board_canvas import render_board, ui_copy
+from board_canvas import board_identity, render_board, ui_copy
 
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
 COPY = {
@@ -126,7 +126,7 @@ class BriefLayout(Treeprocessor):
         return result
 
 
-def render(source: Path, lang: str) -> str:
+def render(source: Path, lang: str, board_key: str) -> str:
     """Keep Markdown as the content source and use the shared HTML layout."""
     markdown = Markdown(extensions=["tables", "fenced_code"], output_format="html")
     markdown.preprocessors.deregister("html_block")
@@ -135,7 +135,7 @@ def render(source: Path, lang: str) -> str:
     layout = BriefLayout(markdown, source.parent, lang, stage, review)
     markdown.treeprocessors.register(layout, "brief_layout", 0)
     content = markdown.convert(source.read_text(encoding="utf-8"))
-    return render_board(layout.title, stage, content, layout.options, lang=lang, layout="brief")
+    return render_board(layout.title, stage, content, layout.options, lang=lang, layout="brief", board_key=board_key)
 
 
 def main() -> None:
@@ -151,7 +151,7 @@ def main() -> None:
     if target.resolve() == source:
         parser.error("Output must not overwrite the brief source.")
     try:
-        html = render(source, args.lang)
+        html = render(source, args.lang, board_identity(target))
         target.write_text(html, encoding="utf-8")
     except (BriefError, OSError) as error:
         parser.error(str(error))

@@ -23,7 +23,7 @@ from pathlib import Path
 import re
 import sys
 from urllib.parse import quote, urlsplit
-from board_canvas import card, render_board
+from board_canvas import board_identity, card, render_board
 
 
 def color(value):
@@ -82,7 +82,7 @@ def normalize(document, record_link):
     return list(unique.values())
 
 
-def render(palettes, input_name):
+def render(palettes, input_name, board_key):
     intro = (
         f'<h1>Observed palette board</h1><p class="summary">{len(palettes)} distinct palettes from '
         f'<code>{escape(input_name)}</code>. Refer to a number and stable ID when choosing.</p>'
@@ -113,7 +113,7 @@ def render(palettes, input_name):
     manifest = json.dumps({"schemaVersion": 1, "input": input_name, "palettes": palettes}, ensure_ascii=False, indent=2)
     # An application/json script is data, never executable; escape its HTML boundary.
     manifest = manifest.replace("&", "\\u0026").replace("<", "\\u003c").replace(">", "\\u003e")
-    return render_board("Observed palette board", "Palette", "".join(cards), options, layout="palette",
+    return render_board("Observed palette board", "Palette", "".join(cards), options, layout="palette", board_key=board_key,
                         extra=f'<script type="application/json" id="palette-manifest">{manifest}</script>')
 
 
@@ -128,7 +128,7 @@ def main():
         document = json.loads(args.input.read_text(encoding="utf-8"))
         record_link = quote(os.path.relpath(args.input.resolve(), args.out.resolve().parent), safe="/")
         palettes = normalize(document, record_link)
-        content = render(palettes, args.input.name)
+        content = render(palettes, args.input.name, board_identity(args.out))
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(content, encoding="utf-8")
         print(f"{len(palettes)} distinct observed palettes -> {args.out}")

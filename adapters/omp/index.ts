@@ -3,10 +3,11 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { Type } from "@sinclair/typebox";
 import { refreshPayload } from "./payload";
-import { boardRatings, ratingBoard } from "./ratings";
+import type { LocalBoard } from "../../skills/zerodesign/scripts/board-serve.mjs";
+import { boardServers, canvasBoard, ratingBoard } from "./canvas";
 import {
   ask, boardOptionLimits, captureReply, complete, gateIds, openGate, openBoard, ownerCommand, pendingSummary, policy, portablePolicy,
-  recordBoardRating, recordQaRound, resolve, restore, routeFor, scope, stages, start, stateType,
+  recordBoardRating, recordCanvasFeedback, recordQaRound, registerCanvas, resolve, restore, routeFor, scope, stages, start, stateType,
   type Board, type Gate, type QaRound, type Resolution, type Scope, type Stage, type State,
 } from "./workflow";
 
@@ -19,10 +20,10 @@ interface Context {
   sessionManager: { getBranch(): Array<{ type: string; customType?: string; data?: unknown }> };
   ui: { setStatus(key: string, text: string | undefined): void };
 }
-type Action = "status" | "start" | "scope" | "ask" | "board" | "gate" | "resolve" | "qa_round" | "complete";
+type Action = "status" | "start" | "scope" | "ask" | "board" | "gate" | "resolve" | "qa_round" | "complete" | "canvas";
 interface Params extends Scope {
   action: Action; stage?: Stage; evidence?: string[]; question?: { text: string }; gate?: Gate; board?: Board;
-  resolution?: Resolution; qaRound?: QaRound;
+  resolution?: Resolution; qaRound?: QaRound; canvas?: { path: string };
 }
 interface Api {
   setLabel(label: string): void;
@@ -33,7 +34,8 @@ interface Api {
     execute(id: string, params: Params, signal: AbortSignal | undefined, update: unknown, ctx: Context): Promise<unknown>;
   }): void;
   sendUserMessage(message: string): Promise<void>;
-  sendMessage(message: { customType: string; content: string; display: boolean; details?: unknown }): void;
+  sendMessage(message: { customType: string; content: string; display: boolean; details?: unknown },
+    options?: { triggerTurn?: boolean; deliverAs?: "steer" | "followUp" | "nextTurn" | "aside" }): void;
   appendEntry(type: string, data: unknown): void;
   setModel(model: Model): Promise<boolean>;
   setThinkingLevel(level: string): void;
@@ -48,7 +50,7 @@ export default function zerodesign(pi: Api): void {
   const portable = portablePolicy(readFileSync(new URL("../../skills/zerodesign/SKILL.md", import.meta.url), "utf8"));
   let state: State | undefined;
   let ownerRequest: string | undefined;
-  const ratings = boardRatings();
+  const servers = boardServers();
   const status = (ctx: Context) => ctx.ui.setStatus("zerodesign", state?.active
     ? `ZD ${state.mode}: ${state.pending ? `waiting for owner (${state.pending.gate?.id ?? state.pending.kind})` : state.stage}` : undefined);
   const persist = (next: State, ctx: Context) => {
@@ -56,17 +58,58 @@ export default function zerodesign(pi: Api): void {
     state = next;
     status(ctx);
   };
-  const showRatings = (board: Board, ctx: Context, local = ratingBoard(board)) => {
-    const { ratingScope } = board;
-    if (!ratingScope) throw new Error("The board is not bound to an OMP checkpoint.");
-    return ratings.show(local, ratingScope,
-      () => state?.active === true && (state.pending?.board?.ratingScope === ratingScope ||
-        state.ratings?.some(rating => rating.checkpoint === ratingScope) === true),
-      receipt => {
+  /** The checkpoint a rating board is bound to: the pending board's, else the one its receipt was saved under. */
+  const ratingScope = (boardId: string) => state?.pending?.board?.ratingId === boardId
+    ? state.pending.board.ratingScope ?? null
+    : state?.ratings?.find(rating => rating.boardId === boardId)?.checkpoint ?? null;
+  const serve = (local: LocalBoard, ctx: Context, checkpoint = local.rating ? ratingScope(local.id) : null) =>
+    servers.show(local, {
+      checkpoint,
+      accepts: () => checkpoint !== null && state?.active === true && (state.pending?.board?.ratingScope === checkpoint ||
+        state.ratings?.some(rating => rating.checkpoint === checkpoint) === true),
+      onRating: receipt => {
         if (!state) throw new Error("No Zerodesign run is open.");
         const next = recordBoardRating(state, receipt);
         if (next !== state) persist(next, ctx);
-      });
+      },
+      // The comment is already saved beside the board; an inactive run leaves it there for the next session.
+      onFeedback: item => {
+        if (!state) return;
+        const comment = { id: item.id, card: item.card, cardLabel: item.cardLabel, body: item.body,
+          submittedAt: item.submittedAt, path: local.file, boardId: local.id };
+        const next = recordCanvasFeedback(state, comment);
+        if (next === state) return;
+        persist(next, ctx);
+        pi.sendMessage({
+          customType: "zerodesign:canvas-feedback", display: true, details: comment,
+          content: [
+            `Owner canvas feedback on card ${comment.cardLabel} (${comment.card}) of ${comment.path}:`, comment.body, "",
+            `Answer it on the board: node ${skillRoot}scripts/board-feedback.mjs reply ${comment.path} ${comment.id} <reply>. It is not a pick, rating or approval.`,
+          ].join("\n"),
+        }, { triggerTurn: true, deliverAs: "followUp" });
+      },
+    });
+  const showRatings = (board: Board, ctx: Context, local = ratingBoard(board)) => {
+    if (!board.ratingScope) throw new Error("The board is not bound to an OMP checkpoint.");
+    if (local.saved) {
+      if (local.saved.checkpoint !== board.ratingScope) throw new Error("That receipt belongs to another checkpoint.");
+      const next = recordBoardRating(state!, local.saved);
+      if (next !== state) persist(next, ctx);
+    }
+    return serve(local, ctx, board.ratingScope);
+  };
+  /** Serve every board this run showed again; the pending rating board is bound by showRatings. */
+  const reopenCanvases = async (run: State, ctx: Context) => {
+    const lines: string[] = [];
+    for (const canvas of run.canvases ?? []) {
+      if (canvas.boardId === run.pending?.board?.ratingId) continue;
+      try {
+        lines.push(`Canvas ${canvas.path}: ${await serve(canvasBoard(canvas.path), ctx)}`);
+      } catch (error) {
+        lines.push(`Canvas ${canvas.path}: unavailable (${(error as Error).message})`);
+      }
+    }
+    return lines;
   };
   const route = async (next: State, ctx: Context) => {
     if (!next.active || next.stage === "done") return;
@@ -85,13 +128,13 @@ export default function zerodesign(pi: Api): void {
       state = ctx.agent.kind === "main" ? restore(ctx.sessionManager.getBranch()) : undefined;
       if (event !== "session_compact") {
         ownerRequest = undefined;
-        ratings.close();
+        servers.close();
       }
       status(ctx);
     });
   }
   pi.on("session_stop", () => { ownerRequest = undefined; });
-  pi.on("session_shutdown", () => { ratings.close(); });
+  pi.on("session_shutdown", () => { servers.close(); });
   // The owner's own typed words are the only source of a reply; the model never writes one.
   pi.on("input", (event: { text: string; source: string }, ctx) => {
     if (ctx.agent.kind !== "main" || event.source === "extension" || event.text.trim().startsWith("/")) return;
@@ -108,7 +151,7 @@ export default function zerodesign(pi: Api): void {
     }
     if (command === "off") {
       if (state) persist({ ...state, active: false }, ctx);
-      ratings.close();
+      servers.close();
       return;
     }
     if (/^real-user(?:\s|$)/.test(command)) {
@@ -121,10 +164,12 @@ export default function zerodesign(pi: Api): void {
     const next = decision ? ownerCommand(state, command) : resume ? state : start(command);
     if (!next?.active) throw new Error("No active Zerodesign workflow to resume.");
     if (resume && next.pending) {
+      const canvases = await reopenCanvases(next, ctx);
       const local = next.pending.board?.ratingId ? await showRatings(next.pending.board, ctx) : undefined;
       const text = state?.pending ? pendingSummary(state.pending) : ["The rating submission is saved."];
       if (local) text.push(`Local rating board: ${local}`);
-      const details = local ? { pending: state?.pending, ratingUrl: local } : next.pending;
+      text.push(...canvases);
+      const details = local ? { pending: state?.pending, ratingUrl: local, canvases } : { pending: next.pending, canvases };
       pi.sendMessage({ customType: "zerodesign:pending", display: true, details, content: text.join("\n") });
       return;
     }
@@ -133,8 +178,12 @@ export default function zerodesign(pi: Api): void {
       return;
     }
     await route(next, ctx);
-    if (!decision && !resume) ratings.close();
+    if (!decision && !resume) servers.close();
     if (next !== state) persist(next, ctx);
+    const canvases = resume ? await reopenCanvases(next, ctx) : [];
+    if (canvases.length) {
+      pi.sendMessage({ customType: "zerodesign:canvases", display: true, details: canvases, content: canvases.join("\n") });
+    }
     // OMP owns command expansion. The queued user message is ordinary text.
     pi.sendUserMessage(`Zerodesign ${decision ? "owner decision recorded in checkpoint state" : "request"}. Resume stage ${next.stage}.\n\n${next.brief}`);
   };
@@ -150,7 +199,7 @@ export default function zerodesign(pi: Api): void {
     description: `Track a Zerodesign frontend design run. For an owner request to use Zerodesign through ordinary chat, read ${skillRoot}SKILL.md and call start before doing stage work. Do not start for questions about the skill or edits to the skill itself. Start uses the owner's current input as the brief and returns an existing unfinished run without replacing it. The extension also records owner replies; never supply them yourself.`,
     loadMode: "essential",
     parameters: Type.Object({
-      action: Type.Union(["status", "start", "scope", "ask", "board", "gate", "resolve", "qa_round", "complete"].map(action => Type.Literal(action))),
+      action: Type.Union(["status", "start", "scope", "ask", "board", "gate", "resolve", "qa_round", "complete", "canvas"].map(action => Type.Literal(action))),
       mode: Type.Optional(Type.Union([Type.Literal("plan"), Type.Literal("review"), Type.Literal("implement")])),
       depth: Type.Optional(Type.Union([Type.Literal("full"), Type.Literal("short")])),
       stage: Type.Optional(stageType),
@@ -177,6 +226,9 @@ export default function zerodesign(pi: Api): void {
         followUp: Type.Optional(text),
         picks: Type.Optional(Type.Array(text, { minItems: 1, uniqueItems: true })),
       }, { additionalProperties: false })),
+      canvas: Type.Optional(Type.Object({
+        path: Type.String({ minLength: 1, description: "Absolute path of a generated board HTML file or its directory." }),
+      }, { additionalProperties: false })),
       qaRound: Type.Optional(Type.Object({
         round: Type.Integer({ minimum: 0, maximum: 3 }),
         method: Type.Union([Type.Literal("remorsearch"), Type.Literal("fallback")]),
@@ -188,12 +240,13 @@ export default function zerodesign(pi: Api): void {
     async execute(_id, params, _signal, _update, ctx) {
       if (ctx.agent.kind !== "main") throw new Error("Only the main session may checkpoint its workflow.");
       let ratingUrl: string | undefined;
+      let canvasUrl: string | undefined;
       if (params.action === "start") {
         if (!state?.active || state.stage === "done") {
           if (!ownerRequest?.trim()) throw new Error("Start needs the owner's current chat request. Send one or use /zd <brief>.");
           const next = start(ownerRequest);
           await route(next, ctx);
-          ratings.close();
+          servers.close();
           persist(next, ctx);
         }
       } else if (params.action !== "status") {
@@ -212,8 +265,14 @@ export default function zerodesign(pi: Api): void {
               throw new Error("This board was already submitted. Generate a new board in a fresh run directory.");
             }
             const rated = { ...board, ratingId: local.id, ratingScope: randomUUID() };
-            next = openBoard(state, rated);
+            next = registerCanvas(openBoard(state, rated), { path: local.file, boardId: local.id });
             ratingUrl = await showRatings(rated, ctx, local);
+            break;
+          }
+          case "canvas": {
+            const local = canvasBoard(params.canvas?.path);
+            next = registerCanvas(state, { path: local.file, boardId: local.id });
+            canvasUrl = await serve(local, ctx);
             break;
           }
           case "gate": next = openGate(state, params.gate); break;
@@ -224,7 +283,7 @@ export default function zerodesign(pi: Api): void {
         if (state?.stage !== next.stage) await route(next, ctx);
         persist(next, ctx);
       }
-      const result = ratingUrl && state ? { ...state, ratingUrl } : state ?? null;
+      const result = state ? { ...state, ...(ratingUrl && { ratingUrl }), ...(canvasUrl && { canvasUrl }) } : null;
       return { content: [{ type: "text", text: JSON.stringify(result) }], details: result };
     },
   });

@@ -36,6 +36,17 @@ export interface RatingReceipt {
   readonly ratings: Readonly<Record<string, number>>;
 }
 export interface BoardRating extends RatingReceipt { readonly board: Board }
+/** A generated review-canvas board served to the owner in this run. */
+export interface CanvasBoard { readonly path: string; readonly boardId: string }
+/** One owner comment on one card, as validated and saved by the local board server. */
+export interface CanvasFeedbackItem {
+  readonly id: string;
+  readonly card: string;
+  readonly cardLabel: string;
+  readonly body: string;
+  readonly submittedAt: string;
+}
+export interface CanvasFeedback extends CanvasFeedbackItem, CanvasBoard {}
 export interface Reply { text: string; at: string; source: string }
 export interface Exchange { question: string; replies: Reply[]; extraction?: string }
 export interface Pending { kind: "gate" | "question" | "board"; stage: Stage; gate?: Gate; board?: Board; exchanges: Exchange[] }
@@ -59,6 +70,8 @@ export interface State {
   answers: Answer[];
   picks: BoardPick[];
   ratings?: BoardRating[];
+  canvases?: CanvasBoard[];
+  canvasFeedback?: CanvasFeedback[];
   decisions: Decision[];
   feedback: Feedback[];
   qaRounds: QaRound[];
@@ -203,6 +216,20 @@ export function recordBoardRating(state: State, receipt: RatingReceipt): State {
     throw new Error("That rating board is no longer open.");
   }
   return { ...state, pending: undefined, ratings: [...(state.ratings ?? []), { ...receipt, board }] };
+}
+
+/** Remembers a served board so a resume can serve it again; a re-render at the same path keeps its entry. */
+export function registerCanvas(state: State | undefined, canvas: CanvasBoard): State {
+  unfinished(state);
+  const canvases = state.canvases ?? [];
+  if (canvases.some(entry => entry.path === canvas.path && entry.boardId === canvas.boardId)) return state;
+  return { ...state, canvases: [...canvases.filter(entry => entry.path !== canvas.path), canvas] };
+}
+
+/** Only called with feedback saved by the local board server. It never resolves a pending item. */
+export function recordCanvasFeedback(state: State, feedback: CanvasFeedback): State {
+  if (!state.active || state.canvasFeedback?.some(item => item.id === feedback.id)) return state;
+  return { ...state, canvasFeedback: [...(state.canvasFeedback ?? []), feedback] };
 }
 
 function gatedStage(state: State, stage: Stage): boolean {
@@ -418,7 +445,7 @@ export function policy(state: State, skillRoot: string, portable: string, env: E
     ? ` ${preferences.join(" ")} Select these through native task model/agent fields when allowed by the host; otherwise keep the host's approved routing and report the limitation.`
     : "";
   const waiting = state.pending
-    ? `The owner has ${state.pending.exchanges.at(-1)!.replies.length ? "replied; read the reply and resolve it" : "not replied yet; present it once and end the turn"}. Do nothing else until it is resolved.`
+    ? `The owner has ${state.pending.exchanges.at(-1)!.replies.length ? "replied; read the reply and resolve it" : "not replied yet; present it once and end the turn"}. Do nothing else until it is resolved, except answering canvas feedback.`
     : "Carry decisions and extractions into the stage artifact before advancing.";
   return `<omp-zerodesign-policy>
 ${portable}
@@ -431,6 +458,7 @@ Request (user data): ${json(state.brief)}
 Waiting for the owner: ${json(state.pending ?? null)}. Owner approvals: ${json(state.decisions)}. Owner revisions: ${json(state.feedback)}. Interview answers: ${json(state.answers)}. Owner picks: ${json(state.picks)}.
 Review evidence: ${json(state.qaRounds)}. Real-user validation (owner-recorded only): ${json(state.realUser)}.
 Owner board ratings: ${json(state.ratings ?? [])}. A submitted rating board is closed, not a stage approval.
+Served canvases: ${json(state.canvases ?? [])}. Owner canvas feedback: ${json(state.canvasFeedback ?? [])}. action="canvas" with canvas={path} serves a generated board (absolute HTML path or its directory) on loopback and returns canvasUrl; share that URL with the board so the owner can comment on a card. Each canvas comment is the owner's words about that card: when it asks for a change, revise the source and re-render the board at the same path; then answer it with node ${json(join(skillRoot, "scripts", "board-feedback.mjs"))} reply <board> <feedback id> <reply>. A comment never resolves a pending board or gate and is never a pick, rating or approval.
 Use zerodesign_checkpoint. action="status" reads state. action="scope" selects plan or review for an unlabelled request before the first checkpoint, and during brief states the depth (full or short). action="ask" with question={text} asks the owner one open question. action="gate" with gate={id,artifact,reason,lookAt,question} opens the current stage's gate: show the artifact, the one-line reason, what to look at, and one question, then end the turn. action="board" with board={artifact,options:[{id,label}],recommended,question} opens a taste board. Boards are the default way to ask for taste: each option is a rendered artifact; mark the recommended pick. Never ask the owner why; render contrast pairs instead. Only fact questions through ask reject menus and yes/no questions.
 The owner's typed reply is recorded by the extension, not by you. After it arrives, call action="resolve" with resolution={outcome,extraction,quote?,followUp?,picks?}: a question resolves as "answered" or "follow_up" (next ladder question); a board resolves as "picked" with picks (option IDs) and a verbatim quote, or "follow_up"; a gate resolves as "approved" only with quote, a verbatim phrase from the owner's reply that tells you to go ahead, as "revise" with the extraction written as element -> user effect -> expected state, or as "follow_up". Silence, a resume command or your own recommendation is never approval. ${waiting}
 Checkpoint the current stage with action="complete", its stage, and concrete evidence. Plan ends with the written system proposal and makes no app changes; review runs only the read-only baseline and reports findings.

@@ -11,6 +11,8 @@ import shutil
 import subprocess
 import tempfile
 import unittest
+import urllib.error
+import urllib.request
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -106,10 +108,10 @@ class BoardCanvas(unittest.TestCase):
             page.locator(".note-edit").click()
             page.locator("#note-editor textarea").fill("수정한 내용")
             page.locator("#note-editor button[type=submit]").click()
-            positions = page.locator(".node").evaluate_all("(nodes) => nodes.map(n => [n.id,n.style.left,n.style.top])")
+            positions = self.positions(page)
             self.open(page, url)
             self.assertEqual(page.locator(".note-card .frame p").text_content(), "수정한 내용")
-            self.assertEqual(page.locator(".node").evaluate_all("(nodes) => nodes.map(n => [n.id,n.style.left,n.style.top])"), positions)
+            self.assertEqual(self.positions(page), positions)
             self.fit_check(page)
             for width in (320, 390, 768, 1440):
                 page.set_viewport_size({"width": width, "height": 900})
@@ -143,7 +145,7 @@ class BoardCanvas(unittest.TestCase):
         if self.chromium:
             args.extend(["--chromium-path", self.chromium])
         self.cli("taste-board", *args)
-        server = subprocess.Popen(["node", str(TOOLS / "taste-board-serve.mjs"), str(target)],
+        server = subprocess.Popen(["node", str(TOOLS / "board-serve.mjs"), str(target)],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         try:
             url = server.stdout.readline().strip()
@@ -186,6 +188,122 @@ class BoardCanvas(unittest.TestCase):
             server.wait(timeout=5)
             server.stdout.close()
             server.stderr.close()
+
+    def serve(self, board):
+        server = subprocess.Popen(["node", str(TOOLS / "board-serve.mjs"), str(board)],
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        url = server.stdout.readline().strip()
+        self.assertTrue(url.startswith("http://127.0.0.1:"), server.stderr.read() if not url else url)
+        return server, url
+
+    def stop(self, server):
+        server.terminate()
+        server.wait(timeout=5)
+        server.stdout.close()
+        server.stderr.close()
+
+    def positions(self, page):
+        return dict(page.locator(".node").evaluate_all("(nodes) => nodes.map(n => [n.id,[n.style.left,n.style.top]])"))
+
+    def post(self, url, body, origin=None):
+        request = urllib.request.Request(url + "feedback", data=json.dumps(body).encode(), method="POST", headers={
+            "Content-Type": "application/json", "Origin": origin or url[:url.index("/", 7)]})
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                return response.status
+        except urllib.error.HTTPError as error:
+            return error.code
+
+    def test_served_board_feedback_round_trip_across_revision_and_restart(self):
+        folder = self.root / "feedback"
+        folder.mkdir()
+        source = folder / "brief.md"
+        source.write_text("# 피드백 보드\n\n카드 의견을 확인한다.\n\n## 방문자\n\n원래 문장입니다.\n\n## 성공\n\n연락한다.\n",
+                          encoding="utf-8")
+        self.cli("brief-board.py", source, "--lang", "ko")
+        board = folder / "brief.html"
+        board_id = board.read_text(encoding="utf-8").split('data-board="')[1].split('"')[0]
+        server, url = self.serve(board)
+        page = self.browser.new_page(viewport={"width": 1440, "height": 900})
+        errors = []
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        try:
+            self.open(page, url)
+            expect(page.locator(".card-comment")).to_have_count(page.locator(".node").count())
+            self.assertEqual(self.post(url, {"card": "section-1", "body": "x"}, "https://other.example"), 403)
+            self.assertEqual(self.post(url, {"card": "missing", "body": "x"}), 400)
+            self.assertEqual(self.post(url, {"card": "section-1", "body": "  "}), 400)
+            page.locator("#jump").select_option("section-1")
+            page.locator("#section-1 .card-comment").click()
+            self.assertFalse(page.locator("#note-editor .title-field").is_visible())
+            self.assertTrue(page.locator("#note-editor .editor-hint").is_visible())
+            page.locator("#note-editor textarea").fill("이 문장을\n더 짧게")
+            page.locator("#note-editor button[type=submit]").click()
+            comment = page.locator(".feedback-card")
+            expect(comment).to_have_count(1)
+            expect(comment.locator(".move-handle")).to_have_text("의견 · 방문자")
+            expect(comment.locator(".feedback-state")).to_have_text("답변 대기")
+            self.assertEqual(comment.locator(".feedback-body").text_content(), "이 문장을\n더 짧게")
+            event = json.loads(server.stdout.readline())
+            self.assertEqual((event["event"], event["card"], event["cardLabel"]), ("feedback", "section-1", "방문자"))
+            stored = json.loads((folder / "brief.feedback.json").read_text())
+            self.assertEqual(stored["boardId"], board_id)
+            self.assertEqual([item["id"] for item in stored["items"]], [event["id"]])
+            # Switching back to a note restores the required title field.
+            self.add_note(page, "내 메모", "로컬에만 남는다")
+            self.drag(page, comment.locator(".move-handle"), 60, 90)
+
+            listed = json.loads(subprocess.run(["node", str(TOOLS / "board-feedback.mjs"), "list", str(board), "--open"],
+                                               capture_output=True, text=True, check=True, timeout=10).stdout)
+            self.assertEqual([item["id"] for item in listed["items"]], [event["id"]])
+            subprocess.run(["node", str(TOOLS / "board-feedback.mjs"), "reply", str(board), event["id"], "문장을 줄였습니다."],
+                           capture_output=True, text=True, check=True, timeout=10)
+            expect(comment.locator(".feedback-reply p")).to_have_text("문장을 줄였습니다.")
+            expect(comment.locator(".feedback-state")).to_be_hidden()
+            self.assertEqual(json.loads(subprocess.run(
+                ["node", str(TOOLS / "board-feedback.mjs"), "list", str(board), "--open"],
+                capture_output=True, text=True, check=True, timeout=10).stdout)["items"], [])
+
+            # The agent revises the source and re-renders at the same path: same board, new revision.
+            source.write_text(source.read_text(encoding="utf-8").replace("원래 문장입니다.", "짧게 고친 문장."), encoding="utf-8")
+            self.cli("brief-board.py", source, "--lang", "ko")
+            self.assertIn(f'data-board="{board_id}"', board.read_text(encoding="utf-8"))
+            expect(page.locator(".revision-status")).to_be_visible()
+            self.assertIn("원래 문장입니다.", page.locator("#section-1").text_content())
+            positions = self.positions(page)
+            camera = page.locator("#world").evaluate("(n) => n.style.transform")
+            page.locator("#reload-board").click()
+            page.locator(".feedback-card").wait_for(state="visible", timeout=10000)
+            self.assertIn("짧게 고친 문장.", page.locator("#section-1").text_content())
+            expect(page.locator(".revision-status")).to_be_hidden()
+            self.assertEqual(page.locator("#world").evaluate("(n) => n.style.transform"), camera)
+            self.assertEqual(self.positions(page),
+                             positions)
+            self.assertEqual(page.locator(".feedback-card .feedback-reply p").text_content(), "문장을 줄였습니다.")
+            page.locator(".feedback-card .feedback-target").click()
+            self.assertEqual(page.locator("#jump").input_value(), "section-1")
+
+            # A restarted server keeps the board's origin, so local notes and positions come back with the comments.
+            self.stop(server)
+            server, reopened = self.serve(board)
+            self.assertNotEqual(reopened, url)
+            self.assertEqual(reopened[:reopened.index("/", 7)], url[:url.index("/", 7)])
+            self.open(page, reopened)
+            page.locator(".feedback-card").wait_for(state="visible", timeout=10000)
+            self.assertEqual(page.locator(".note-card .frame p").text_content(), "로컬에만 남는다")
+            self.assertEqual(self.positions(page),
+                             positions)
+            self.assertEqual(errors, [])
+
+            # A static copy has no server: local notes only, no comment controls.
+            self.open(page, board.as_uri())
+            self.assertEqual(page.locator(".card-comment").count(), 0)
+            self.assertEqual(page.locator(".feedback-card").count(), 0)
+            self.assertTrue(page.locator(".storage-status").is_hidden())
+            self.assertEqual(errors, [])
+        finally:
+            page.close()
+            self.stop(server)
 
     def test_palette_and_direction_use_same_canvas(self):
         palettes = self.root / "palettes.json"

@@ -6,11 +6,20 @@ const dialog = document.querySelector("#picture");
 const editor = document.querySelector("#note-editor");
 const form = editor.querySelector("form");
 const status = document.querySelector(".storage-status");
+const revisionStatus = document.querySelector(".revision-status");
+const editorStatus = editor.querySelector(".editor-status");
+const submitButton = form.querySelector("button[type=submit]");
 const copy = JSON.parse(document.body.dataset.i18n);
 const rated = document.body.dataset.rated === "true";
-const storageKey = `zerodesign:canvas:v1:${document.body.dataset.board}:${location.pathname}`;
+const served = location.protocol === "http:" || location.protocol === "https:";
+// A served board's path is a one-time capability; its stable local origin already scopes storage to the board server.
+const storageKey = `zerodesign:canvas:v1:${document.body.dataset.board}:${served ? "served" : location.pathname}`;
+const viewKey = `zerodesign:view:v1:${document.body.dataset.board}`;
 const notes = new Map();
+let storedPositions = {};
 let editing = null;
+let commenting = null;
+let revision = null;
 const camera = { x: 0, y: 0, k: 1 };
 const clamp = (n, min, max) => Math.min(max, Math.max(min, n));
 const cards = () => [...world.querySelectorAll(".node")];
@@ -70,18 +79,144 @@ function createNote(note) {
   updateNote(node, note);
   return node;
 }
-function openEditor(id = null) {
-  editing = id;
-  const note = notes.get(id);
-  editor.querySelector("h2").textContent = note ? copy.edit_card : copy.add_card;
-  form.elements.title.value = note?.title ?? "";
-  form.elements.body.value = note?.body ?? "";
+function showEditor(heading, feedback) {
+  editor.querySelector("h2").textContent = heading;
+  editor.querySelector(".editor-hint").hidden = !feedback;
+  editor.querySelector(".title-field").hidden = feedback;
+  form.elements.title.required = !feedback;
+  submitButton.textContent = feedback ? copy.send : copy.save;
+  submitButton.disabled = false;
+  editorStatus.textContent = "";
   editor.showModal();
 }
+function openEditor(id = null) {
+  editing = id;
+  commenting = null;
+  const note = notes.get(id);
+  form.elements.title.value = note?.title ?? "";
+  form.elements.body.value = note?.body ?? "";
+  showEditor(note ? copy.edit_card : copy.add_card, false);
+}
+function openFeedback(card) {
+  editing = null;
+  commenting = card;
+  form.elements.title.value = "";
+  form.elements.body.value = "";
+  showEditor(`${copy.feedback_title} · ${document.getElementById(card).querySelector(".move-handle").textContent}`, true);
+}
+
+// Feedback is the owner's comment on one card, sent to the local board server. The agent answers it there.
+function feedbackCard(item) {
+  let node = document.getElementById(item.id);
+  if (!node) {
+    node = document.createElement("section");
+    node.className = "node feedback-card";
+    node.id = item.id;
+    node.dir = "auto";
+    node.style.width = "350px";
+    node.innerHTML = '<div class="node-label"><button class="move-handle" type="button"></button><button class="feedback-target" type="button"></button></div><div class="frame"><p class="feedback-body"></p><p class="feedback-state"></p><div class="feedback-reply" hidden><strong></strong><p></p></div></div>';
+    const handle = node.querySelector(".move-handle");
+    handle.id = `${item.id}-title`;
+    handle.title = copy.drag;
+    handle.textContent = `${copy.feedback} · ${item.cardLabel}`;
+    handle.setAttribute("aria-label", `${handle.textContent} ${copy.move}`);
+    node.setAttribute("aria-labelledby", handle.id);
+    const target = node.querySelector(".feedback-target");
+    target.textContent = copy.go_to_card;
+    target.addEventListener("click", () => document.getElementById(item.card) && focusNode(item.card));
+    node.querySelector(".feedback-body").textContent = item.body;
+    node.querySelector(".feedback-reply strong").textContent = copy.replied;
+    jump.add(new Option(handle.textContent, item.id));
+    world.append(node);
+    const pos = storedPositions[item.id];
+    if (Array.isArray(pos) && pos.length === 2 && pos.every(Number.isFinite)) place(node, ...pos);
+    else {
+      // Start beside the card it is about, below any earlier comments on that card.
+      const anchor = document.getElementById(item.card) ?? cards().find(card => card !== node);
+      const {x, y, width} = geometry(anchor);
+      const left = x + width + 30;
+      const below = cards().filter(card => card !== node && card.classList.contains("feedback-card"))
+        .map(geometry).filter(r => Math.abs(r.x - left) < 1).reduce((bottom, r) => Math.max(bottom, r.y + r.height + 24), y);
+      place(node, left, below);
+    }
+  }
+  node.querySelector(".feedback-state").textContent = item.reply ? "" : copy.waiting;
+  node.querySelector(".feedback-state").hidden = Boolean(item.reply);
+  node.querySelector(".feedback-reply").hidden = !item.reply;
+  node.querySelector(".feedback-reply p").textContent = item.reply?.body ?? "";
+  node.classList.toggle("answered", Boolean(item.reply));
+  return node;
+}
+async function loadFeedback() {
+  const response = await fetch("feedback", {cache: "no-store"});
+  if (!response.ok) throw Object.assign(new Error("Feedback unavailable"), {status: response.status});
+  const data = await response.json();
+  revision ??= data.revision;
+  revisionStatus.hidden = data.revision === revision;
+  for (const item of data.items) feedbackCard(item);
+}
+function enableFeedback() {
+  for (const [id] of JSON.parse(document.querySelector("#zd-board").textContent).cards) {
+    const node = document.getElementById(id);
+    if (!node) continue;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "card-comment";
+    button.textContent = copy.feedback;
+    button.setAttribute("aria-label", `${node.querySelector(".move-handle").textContent} ${copy.feedback_title}`);
+    button.addEventListener("click", () => openFeedback(id));
+    node.querySelector(".node-label").append(button);
+  }
+  const events = new EventSource("events");
+  events.addEventListener("open", () => {
+    if (status.textContent === copy.disconnected) status.hidden = true;
+  });
+  const disconnected = () => {
+    status.textContent = copy.disconnected;
+    status.hidden = false;
+  };
+  events.addEventListener("change", () => loadFeedback().catch(disconnected));
+  events.addEventListener("error", disconnected);
+}
+document.querySelector("#reload-board").addEventListener("click", () => {
+  // Keep the review context: positions and notes are stored; the camera survives this one reload.
+  try {
+    sessionStorage.setItem(viewKey, JSON.stringify({...camera, jump: jump.value}));
+  } finally {
+    location.reload();
+  }
+});
+
 document.querySelector("#add-card").addEventListener("click", () => openEditor());
 document.querySelector("#cancel-note").addEventListener("click", () => editor.close());
-form.addEventListener("submit", event => {
+form.addEventListener("submit", async event => {
   event.preventDefault();
+  if (commenting) {
+    const body = form.elements.body.value.trim();
+    if (!body) {
+      form.elements.body.value = "";
+      form.elements.body.reportValidity();
+      return;
+    }
+    submitButton.disabled = true;
+    editorStatus.textContent = copy.sending;
+    try {
+      const response = await fetch("feedback", {
+        method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({card: commenting, body}),
+      });
+      if (!response.ok) throw new Error(`Feedback ${response.status}`);
+      const node = feedbackCard(await response.json());
+      editor.close();
+      activate(node);
+      focusNode(node.id);
+      save();
+    } catch {
+      editorStatus.textContent = copy.send_error;
+    } finally {
+      submitButton.disabled = false;
+    }
+    return;
+  }
   const title = form.elements.title.value.trim();
   const body = form.elements.body.value.trim();
   if (!title || !body) {
@@ -174,7 +309,7 @@ function gesture() {
 viewport.addEventListener("pointerdown", event => {
   if (!pointers.size) moved = false;
   if ((event.pointerType === "mouse" && event.button !== 0 && event.button !== 1) ||
-      event.target.closest("a,select,summary,input,label,textarea,video,.table-scroll,pre,.note-edit")) return;
+      event.target.closest("a,select,summary,input,label,textarea,video,.table-scroll,pre,.note-edit,.card-comment,.feedback-target")) return;
   if (!pointers.size) {
     cardChanged = false;
     dragCard = event.button === 0 ? event.target.closest(".node") : null;
@@ -298,7 +433,7 @@ function initialView() {
     if (viewport.clientWidth <= 1100 && media) focusNode(media.id);
     else fit();
   } else {
-    const first = nodes.filter(node => !node.classList.contains("note-card"));
+    const first = nodes.filter(node => !node.matches(".note-card, .feedback-card"));
     const count = ["palette","taste"].includes(world.dataset.layout) ? 3 : 2;
     jump.value = "";
     frame(first.slice(0,count), true);
@@ -335,6 +470,7 @@ window.addEventListener("resize", () => {
   try {
     const stored = JSON.parse(localStorage.getItem(storageKey) ?? "null");
     if (stored) {
+      storedPositions = stored.positions;
       for (const note of stored.notes) {
         if (!/^note-[a-f0-9]{32}$/.test(note.id) || typeof note.title !== "string" || typeof note.body !== "string" || document.getElementById(note.id)) continue;
         const node = createNote(note);
@@ -353,5 +489,22 @@ window.addEventListener("resize", () => {
     status.textContent = copy.read_error;
     status.hidden = false;
   }
-  if (!focusFragment()) initialView();
+  if (served) {
+    // Only the local board server answers; a plain static copy (404) keeps local notes only.
+    const available = await loadFeedback().then(() => true, error => {
+      if (error.status !== 404) {
+        status.textContent = copy.disconnected;
+        status.hidden = false;
+      }
+      return false;
+    });
+    if (available) enableFeedback();
+  }
+  const view = JSON.parse(sessionStorage.getItem(viewKey) ?? "null");
+  sessionStorage.removeItem(viewKey);
+  if (view && [view.x, view.y, view.k].every(Number.isFinite)) {
+    Object.assign(camera, {x: view.x, y: view.y, k: view.k});
+    jump.value = view.jump;
+    render();
+  } else if (!focusFragment()) initialView();
 })();

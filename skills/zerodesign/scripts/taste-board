@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
-from board_canvas import card, render_board, screen
+from board_canvas import board_identity, card, render_board, screen
 
 SETTLE = """async (limit) => {
   await document.fonts.ready;
@@ -142,7 +142,8 @@ def board(items, args, rating_id=None):
     actions = ('<div class="rating-actions"><button type="submit" disabled>평가 제출</button>'
                '<output id="rated-count" aria-live="polite"></output><span role="status"></span></div>') if args.ratings else ""
     return render_board(args.title, "취향", "".join(cells), options, lang="ko", layout="taste",
-                        actions=actions, rated=args.ratings, board_key=rating_id)
+                        actions=actions, rated=args.ratings,
+                        board_key=rating_id or board_identity(args.out / "index.html"))
 
 
 def main(argv):
